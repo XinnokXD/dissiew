@@ -18,14 +18,15 @@ import {
   captureCameraMedia,
   captureScreenMedia,
 } from '../services/webrtc/WebRTCManager'
-import type {
-  AppConfig,
-  AudioLevelInfo,
-  ChatMessage,
-  PeerInfo,
-  RoomDiagnostics,
-  StreamQuality,
-  UserProfile,
+import {
+  QUALITY_PRESETS,
+  type AppConfig,
+  type AudioLevelInfo,
+  type ChatMessage,
+  type PeerInfo,
+  type RoomDiagnostics,
+  type StreamQuality,
+  type UserProfile,
 } from '../types'
 import type { EnvironmentCapabilities } from '../utils/environment'
 import {
@@ -505,7 +506,7 @@ export function RoomView({
 
     // 2. Standard Web Browser getDisplayMedia (Desktop Chrome/Edge/Safari/Firefox)
     try {
-      const result = await captureScreenMedia()
+      const result = await captureScreenMedia(QUALITY_PRESETS[streamQuality].maxFramerate)
       await rtc.attachLocalScreenStream(result.stream, streamQuality)
       setLocalScreenStream(result.stream)
       setLocalShareMode('screen')

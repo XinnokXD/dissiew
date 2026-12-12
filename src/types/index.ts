@@ -26,7 +26,7 @@ export interface UserProfile {
   avatarColor: string
 }
 
-export type StreamQuality = 'saver' | 'smooth' | 'hd'
+export type StreamQuality = 'saver' | 'smooth' | 'hd' | 'hd60'
 
 export interface QualityPresetMeta {
   id: StreamQuality
@@ -64,11 +64,21 @@ export const QUALITY_PRESETS: Record<StreamQuality, QualityPresetMeta> = {
     id: 'hd',
     label: 'คมชัด HD (1080p 30fps)',
     shortLabel: '1080p 30fps',
-    thaiLabel: 'รายละเอียดคมชัดสูงสุด',
+    thaiLabel: 'รายละเอียดคมชัด',
     resolutionLabel: '1080p @ 30fps',
     targetHeight: 1080,
     maxFramerate: 30,
     maxBitrateBps: 3_500_000,
+  },
+  hd60: {
+    id: 'hd60',
+    label: 'ลื่นพิเศษ (1080p 60fps)',
+    shortLabel: '1080p 60fps',
+    thaiLabel: 'เหมาะสำหรับเล่นเกม / Wi-Fi แรง',
+    resolutionLabel: '1080p @ 60fps',
+    targetHeight: 1080,
+    maxFramerate: 60,
+    maxBitrateBps: 5_500_000,
   },
 }
 

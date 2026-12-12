@@ -43,11 +43,10 @@ public class MainActivity extends BridgeActivity {
         if (content != null) {
             content.setBackgroundColor(Color.parseColor("#090A0D"));
             ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
-                Insets bars = windowInsets.getInsets(
-                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime()
-                );
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return WindowInsetsCompat.CONSUMED;
+                Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+                boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, imeVisible ? 0 : bars.bottom);
+                return windowInsets;
             });
             ViewCompat.requestApplyInsets(content);
         }

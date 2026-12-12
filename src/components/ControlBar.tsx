@@ -100,7 +100,7 @@ export function ControlBar({
             </span>
           </div>
           <div className="space-y-1.5">
-            {(['saver', 'smooth', 'hd'] as StreamQuality[]).map((q) => {
+            {(['saver', 'smooth', 'hd', 'hd60'] as StreamQuality[]).map((q) => {
               const preset = QUALITY_PRESETS[q]
               const selected = streamQuality === q
               return (
@@ -257,7 +257,13 @@ export function ControlBar({
           >
             <SlidersHorizontal className="h-3.5 w-3.5 sm:hidden" />
             <span className="hidden sm:inline">
-              {streamQuality === 'saver' ? '480p' : streamQuality === 'smooth' ? '720p' : '1080p'}
+              {streamQuality === 'saver'
+                ? '480p'
+                : streamQuality === 'smooth'
+                  ? '720p'
+                  : streamQuality === 'hd'
+                    ? '1080p'
+                    : '60fps'}
             </span>
             <ChevronUp className="hidden h-3.5 w-3.5 text-[#6B7280] sm:inline" />
           </button>

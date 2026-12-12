@@ -36,7 +36,7 @@ export interface ScreenCaptureResult {
  * MUST be invoked directly inside a user gesture click handler (`onClick`)
  * so mobile Chrome/Safari preserve transient activation for getDisplayMedia.
  */
-export async function captureScreenMedia(): Promise<ScreenCaptureResult> {
+export async function captureScreenMedia(idealFps = 30): Promise<ScreenCaptureResult> {
   if (
     typeof navigator === 'undefined' ||
     !navigator.mediaDevices ||
@@ -47,10 +47,11 @@ export async function captureScreenMedia(): Promise<ScreenCaptureResult> {
 
   const env = detectEnvironment()
   const startedAt = performance.now()
+  const targetFps = Math.max(15, Math.min(60, idealFps))
 
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 30, max: 60 } },
+      video: { frameRate: { ideal: targetFps, max: 60 } },
       audio: true,
     })
     return {

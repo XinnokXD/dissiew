@@ -410,7 +410,7 @@ export function ScreenStage({
           {localIsSharing && activeEntry.isLocal && (
             <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
               <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/70 p-1 backdrop-blur-md">
-                {(['saver', 'smooth', 'hd'] as StreamQuality[]).map((q) => (
+                {(['saver', 'smooth', 'hd', 'hd60'] as StreamQuality[]).map((q) => (
                   <button
                     key={q}
                     type="button"
@@ -421,7 +421,13 @@ export function ScreenStage({
                         : 'text-[#D1D5DB] hover:bg-white/10'
                     }`}
                   >
-                    {q === 'saver' ? '480p' : q === 'smooth' ? '720p' : '1080p'}
+                    {q === 'saver'
+                      ? '480p'
+                      : q === 'smooth'
+                        ? '720p'
+                        : q === 'hd'
+                          ? '1080p'
+                          : '60fps'}
                   </button>
                 ))}
               </div>

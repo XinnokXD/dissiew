@@ -79,7 +79,7 @@ public class ScreenCaptureService extends Service {
     }
 
     public static void updateQuality(int fps, int jpegQuality) {
-        targetFps = Math.max(5, Math.min(30, fps));
+        targetFps = Math.max(5, Math.min(60, fps));
         targetJpegQuality = Math.max(35, Math.min(90, jpegQuality));
     }
 

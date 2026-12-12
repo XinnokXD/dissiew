@@ -40,8 +40,8 @@ function qualityToNativeParams(quality: StreamQuality) {
   const preset = QUALITY_PRESETS[quality]
   return {
     maxHeight: preset.targetHeight,
-    fps: Math.min(24, preset.maxFramerate),
-    jpegQuality: quality === 'saver' ? 55 : quality === 'smooth' ? 68 : 78,
+    fps: Math.min(60, preset.maxFramerate),
+    jpegQuality: quality === 'saver' ? 55 : quality === 'smooth' ? 68 : quality === 'hd60' ? 62 : 76,
   }
 }
 
