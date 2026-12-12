@@ -144,6 +144,7 @@ export interface PeerDiagnostics {
   audioBitrateKbps: number
   resolution: string | null
   fps: number | null
+  videoCodec?: string | null
 }
 
 export interface RoomDiagnostics {

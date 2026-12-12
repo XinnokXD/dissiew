@@ -128,6 +128,11 @@ export function DiagnosticsPill({ diagnostics, onRestartIce }: DiagnosticsPillPr
               <p className="mt-0.5 font-mono text-xs font-semibold text-[#F5F7FA]">
                 {diagnostics.activeResolution || 'เฉพาะเสียง'}
               </p>
+              {diagnostics.activeFps !== null && (
+                <p className="font-mono text-[10px] font-semibold text-[#FF9F1C]">
+                  {diagnostics.activeFps} fps
+                </p>
+              )}
             </div>
           </div>
 
@@ -150,14 +155,24 @@ export function DiagnosticsPill({ diagnostics, onRestartIce }: DiagnosticsPillPr
                   key={peer.peerId}
                   className="rounded-xl border border-white/6 bg-[#161920] px-3 py-2 text-xs"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium text-[#F5F7FA]">{peer.peerName}</span>
-                    <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] uppercase text-[#FF9F1C]">
-                      {peer.candidateType}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {peer.videoCodec && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-emerald-300">
+                          {peer.videoCodec}
+                        </span>
+                      )}
+                      <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] uppercase text-[#FF9F1C]">
+                        {peer.candidateType}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono text-[11px] text-[#9CA3AF]">
-                    <span>ICE: {peer.iceState}</span>
+                    <span>
+                      ICE: {peer.iceState}
+                      {peer.fps !== null ? ` · ${peer.fps}fps` : ''}
+                    </span>
                     <span>
                       {peer.videoBitrateKbps + peer.audioBitrateKbps} kbps
                       {peer.rttMs !== null ? ` · ${peer.rttMs}ms` : ''}

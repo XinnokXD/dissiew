@@ -387,6 +387,7 @@ export class WebRTCManager {
       } else {
         state.screenVideoSender = state.pc.addTrack(videoTrack, stream)
       }
+      this.preferH264VideoCodec(state.pc)
 
       if (audioTrack) {
         if (state.screenAudioSender) {
@@ -533,6 +534,7 @@ export class WebRTCManager {
       this.localScreenVideoTrack.readyState === 'live'
     ) {
       state.screenVideoSender = pc.addTrack(this.localScreenVideoTrack, this.localScreenStream)
+      this.preferH264VideoCodec(pc)
       void this.applyQualityToSender(state.screenVideoSender, this.localScreenVideoTrack)
     }
     if (
@@ -745,6 +747,37 @@ export class WebRTCManager {
     await Promise.all(tasks)
   }
 
+  /**
+   * Reorders video transceiver codecs so H.264 (hardware accelerated on Android/iOS/Desktop)
+   * is preferred first, keeping VP8/VP9/AV1 as seamless fallbacks.
+   */
+  private preferH264VideoCodec(pc: RTCPeerConnection): void {
+    try {
+      const capabilities = RTCRtpSender.getCapabilities?.('video')
+      if (!capabilities?.codecs?.length) return
+
+      const h264Codecs = capabilities.codecs.filter(
+        (c) => c.mimeType.toLowerCase() === 'video/h264',
+      )
+      if (h264Codecs.length === 0) return
+
+      const otherCodecs = capabilities.codecs.filter(
+        (c) => c.mimeType.toLowerCase() !== 'video/h264',
+      )
+      const preferred = [...h264Codecs, ...otherCodecs]
+
+      for (const transceiver of pc.getTransceivers()) {
+        const trackKind =
+          transceiver.sender?.track?.kind || transceiver.receiver?.track?.kind
+        if (trackKind === 'video' && typeof transceiver.setCodecPreferences === 'function') {
+          transceiver.setCodecPreferences(preferred)
+        }
+      }
+    } catch {
+      // ignore if browser restricts setCodecPreferences
+    }
+  }
+
   private async applyAudioBitrate(sender: RTCRtpSender, bitrateBps: number): Promise<void> {
     try {
       const params = sender.getParameters()
@@ -846,6 +879,7 @@ export class WebRTCManager {
       let packetsTotal = 0
       let peerResolution: string | null = null
       let peerFps: number | null = null
+      let peerVideoCodec: string | null = null
       const now = performance.now()
 
       try {
@@ -923,6 +957,12 @@ export class WebRTCManager {
                 peerFps = Math.round(r.framesPerSecond)
                 activeFps = activeFps ?? peerFps
               }
+              if (!peerVideoCodec && typeof r.codecId === 'string') {
+                const codecReport = reports.get(r.codecId)
+                if (typeof codecReport?.mimeType === 'string') {
+                  peerVideoCodec = codecReport.mimeType.replace(/^video\//i, '').toUpperCase()
+                }
+              }
             } else if (r.kind === 'audio') {
               audioBytes += bytes
             }
@@ -983,6 +1023,7 @@ export class WebRTCManager {
         audioBitrateKbps,
         resolution: peerResolution,
         fps: peerFps,
+        videoCodec: peerVideoCodec,
       })
     }
 
