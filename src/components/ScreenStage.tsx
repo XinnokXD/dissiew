@@ -415,8 +415,10 @@ export function ScreenStage({
               void toggleFullscreen()
             }
           }}
-          className={`relative flex min-h-56 flex-1 touch-none items-center justify-center overflow-hidden bg-[#050608] select-none ${
-            isNativePip ? 'rounded-none border-0' : 'rounded-3xl border border-white/10 shadow-2xl'
+          className={`relative flex flex-1 touch-none items-center justify-center overflow-hidden bg-[#050608] select-none ${
+            isNativePip
+              ? 'h-full w-full min-h-0 rounded-none border-0'
+              : 'min-h-56 rounded-3xl border border-white/10 shadow-2xl'
           }`}
         >
           <video

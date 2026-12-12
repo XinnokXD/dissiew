@@ -67,6 +67,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+            if (isInPictureInPictureMode) {
+                content.setPadding(0, 0, 0, 0);
+            } else {
+                ViewCompat.requestApplyInsets(content);
+            }
+        }
         if (getBridge() != null && getBridge().getWebView() != null) {
             final String js = "window.dispatchEvent(new CustomEvent('dissiew-pip',{detail:{active:"
                     + isInPictureInPictureMode + "}}));";

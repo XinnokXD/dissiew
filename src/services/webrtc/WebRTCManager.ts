@@ -262,6 +262,9 @@ export class WebRTCManager {
 
         if (desc.type === 'offer') {
           const answer = await state.pc.createAnswer()
+          if (answer.sdp) {
+            answer.sdp = this.enhanceVideoStartBitrateSdp(answer.sdp)
+          }
           await state.pc.setLocalDescription(answer)
           if (state.pc.localDescription) {
             await this.signaling.sendSignal(signal.from, {
@@ -557,6 +560,9 @@ export class WebRTCManager {
         state.makingOffer = true
         const offer = await pc.createOffer()
         if (this.destroyed) return
+        if (offer.sdp) {
+          offer.sdp = this.enhanceVideoStartBitrateSdp(offer.sdp)
+        }
         await pc.setLocalDescription(offer)
         if (pc.localDescription) {
           await this.signaling.sendSignal(remotePeerId, {
@@ -595,6 +601,15 @@ export class WebRTCManager {
         if (state.disconnectTimer) {
           clearTimeout(state.disconnectTimer)
           state.disconnectTimer = null
+        }
+      } else if (iceState === 'checking') {
+        if (!state.disconnectTimer) {
+          state.disconnectTimer = setTimeout(() => {
+            state.disconnectTimer = null
+            if (!this.destroyed && pc.iceConnectionState === 'checking') {
+              void this.triggerIceRecovery(state)
+            }
+          }, 6000)
         }
       } else if (iceState === 'disconnected') {
         if (!state.disconnectTimer) {
@@ -812,6 +827,61 @@ export class WebRTCManager {
     }
   }
 
+  /**
+   * Hints Chromium's BWE to start video probing at 2.5 Mbps (min 1 Mbps) instead of
+   * getting stuck at 300 kbps / 320x180 for the first 15-30 seconds.
+   */
+  private enhanceVideoStartBitrateSdp(sdp: string): string {
+    try {
+      const lines = sdp.split('\r\n')
+      let inVideoSection = false
+      const videoPayloadTypes = new Set<string>()
+
+      for (const line of lines) {
+        if (line.startsWith('m=video')) {
+          inVideoSection = true
+          const parts = line.split(' ').slice(3)
+          for (const pt of parts) videoPayloadTypes.add(pt)
+        } else if (line.startsWith('m=')) {
+          inVideoSection = false
+        } else if (inVideoSection && line.startsWith('a=rtpmap:')) {
+          // Skip RTX / RED / ULPFEC payload types
+          const match = /^a=rtpmap:(\d+)\s+([^/\s]+)/i.exec(line)
+          if (match) {
+            const codec = match[2].toLowerCase()
+            if (codec === 'rtx' || codec === 'red' || codec === 'ulpfec') {
+              videoPayloadTypes.delete(match[1])
+            }
+          }
+        }
+      }
+
+      const out: string[] = []
+      inVideoSection = false
+      for (const line of lines) {
+        if (line.startsWith('m=video')) {
+          inVideoSection = true
+        } else if (line.startsWith('m=')) {
+          inVideoSection = false
+        }
+
+        if (inVideoSection && line.startsWith('a=fmtp:')) {
+          const match = /^a=fmtp:(\d+)\s+(.*)$/.exec(line)
+          if (match && videoPayloadTypes.has(match[1]) && !line.includes('x-google-start-bitrate')) {
+            out.push(
+              `${line};x-google-start-bitrate=2500;x-google-min-bitrate=1000;x-google-max-bitrate=7000`,
+            )
+            continue
+          }
+        }
+        out.push(line)
+      }
+      return out.join('\r\n')
+    } catch {
+      return sdp
+    }
+  }
+
   private async applyAudioBitrate(sender: RTCRtpSender, bitrateBps: number): Promise<void> {
     try {
       const params = sender.getParameters()
@@ -854,7 +924,7 @@ export class WebRTCManager {
         params.encodings = [{}]
       }
 
-      params.degradationPreference = 'maintain-framerate'
+      params.degradationPreference = 'balanced'
       params.encodings[0].maxBitrate = targetBitrate
       params.encodings[0].maxFramerate = preset.maxFramerate
       params.encodings[0].scaleResolutionDownBy = scaleDown
