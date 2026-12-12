@@ -608,15 +608,7 @@ export function RoomView({
     if (rtcRef.current) {
       await rtcRef.current.setStreamQuality(quality)
     }
-    onNotify(
-      'ปรับความคมชัดแล้ว',
-      quality === 'saver'
-        ? 'ประหยัดเน็ต (480p 15fps)'
-        : quality === 'smooth'
-          ? 'ลื่นไหลสมดุล (720p 30fps)'
-          : 'คมชัด HD (1080p 30fps)',
-      'info',
-    )
+    onNotify('ปรับความคมชัดแล้ว', QUALITY_PRESETS[quality].label, 'info')
   }
 
   const handleCopyInvite = useCallback(async () => {
