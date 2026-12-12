@@ -83,6 +83,18 @@ export interface PeerInfo {
   joinedAt: number
 }
 
+export interface PublicRoomListing {
+  roomCode: string
+  roomName: string
+  hostName: string
+  hostEmoji: string
+  hostColor: string
+  peerCount: number
+  maxPeers: number
+  hasScreenShare: boolean
+  updatedAt: number
+}
+
 export interface ChatMessage {
   id: string
   senderId: string

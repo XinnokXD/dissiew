@@ -1,10 +1,11 @@
-import { Check, Copy, Database, Settings, Users } from 'lucide-react'
+import { Check, Copy, Database, Globe, Lock, Settings, Users } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceActivityDetector } from '../services/audio/VoiceActivityDetector'
+import { RoomDirectoryPublisher } from '../services/directory/RoomDirectoryService'
 import { FirebaseSignaling } from '../services/signaling/FirebaseSignaling'
 import { LocalSignaling } from '../services/signaling/LocalSignaling'
 import { QuickRelaySignaling } from '../services/signaling/QuickRelaySignaling'
-import type { SignalingAdapter } from '../services/signaling/SignalingAdapter'
+import { MAX_ROOM_PEERS, type SignalingAdapter } from '../services/signaling/SignalingAdapter'
 import {
   isNativeScreenShareAvailable,
   startNativeScreenShareSession,
@@ -43,6 +44,8 @@ import { ScreenStage, type ScreenStreamEntry } from './ScreenStage'
 
 interface RoomViewProps {
   roomCode: string
+  roomName: string
+  initialIsPublic: boolean
   profile: UserProfile
   initialMuted: boolean
   config: AppConfig
@@ -65,6 +68,8 @@ const INITIAL_DIAGNOSTICS: RoomDiagnostics = {
 
 export function RoomView({
   roomCode,
+  roomName,
+  initialIsPublic,
   profile,
   initialMuted,
   config,
@@ -88,6 +93,7 @@ export function RoomView({
       joinedAt: Date.now(),
     },
   ])
+  const [isPublic, setIsPublic] = useState(initialIsPublic)
   const [micMuted, setMicMuted] = useState(initialMuted)
   const [localShareMode, setLocalShareMode] = useState<'none' | 'screen' | 'camera'>('none')
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('environment')
@@ -118,13 +124,68 @@ export function RoomView({
   const rtcRef = useRef<WebRTCManager | null>(null)
   const vadRef = useRef<VoiceActivityDetector | null>(null)
   const nativeSessionRef = useRef<NativeScreenSession | null>(null)
+  const directoryPublisherRef = useRef<RoomDirectoryPublisher | null>(null)
+  const peersCountRef = useRef(1)
   const chatOpenRef = useRef(chatOpen)
   const seenMsgIdsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    peersCountRef.current = peers.length
+  }, [peers.length])
 
   useEffect(() => {
     chatOpenRef.current = chatOpen
     if (chatOpen) setUnreadChatCount(0)
   }, [chatOpen])
+
+  // Manage RoomDirectoryPublisher lifecycle
+  useEffect(() => {
+    const publisher = new RoomDirectoryPublisher(config.firebase)
+    directoryPublisherRef.current = publisher
+    return () => {
+      void publisher.destroy(peersCountRef.current <= 1)
+      directoryPublisherRef.current = null
+    }
+  }, [config.firebase, roomCode])
+
+  // Publish or unpublish room in public directory whenever privacy or room state changes
+  useEffect(() => {
+    const publisher = directoryPublisherRef.current
+    if (!publisher) return
+
+    if (!isPublic) {
+      void publisher.unpublish(roomCode)
+      return
+    }
+
+    const host = peers[0]
+    const publishNow = () => {
+      void publisher.publish({
+        roomCode,
+        roomName,
+        hostName: host?.name || profile.name,
+        hostEmoji: host?.avatarEmoji || profile.avatarEmoji,
+        hostColor: host?.avatarColor || profile.avatarColor,
+        peerCount: Math.max(1, peers.length),
+        maxPeers: MAX_ROOM_PEERS,
+        hasScreenShare: peers.some((p) => p.isSharingScreen) || isSharingScreen,
+        updatedAt: Date.now(),
+      })
+    }
+
+    publishNow()
+    const timer = setInterval(publishNow, 9000)
+    return () => clearInterval(timer)
+  }, [
+    isPublic,
+    roomCode,
+    roomName,
+    peers,
+    isSharingScreen,
+    profile.name,
+    profile.avatarEmoji,
+    profile.avatarColor,
+  ])
 
   // Sync ?room=CODE URL while in room
   useEffect(() => {
@@ -578,7 +639,28 @@ export function RoomView({
     })
   }
 
+  const handleTogglePrivacy = () => {
+    const next = !isPublic
+    setIsPublic(next)
+    if (next) {
+      onNotify(
+        'เปิดเป็นห้องสาธารณะแล้ว',
+        'เพื่อนสามารถเห็นห้องนี้บนหน้าแรกและกดเข้ามาได้เลย',
+        'success',
+      )
+    } else {
+      onNotify(
+        'เปลี่ยนเป็นห้องส่วนตัวแล้ว',
+        'ซ่อนห้องจากหน้าแรกแล้ว เข้าได้เฉพาะผู้ที่มีรหัสหรือลิงก์',
+        'info',
+      )
+    }
+  }
+
   const handleLeave = async () => {
+    if (peersCountRef.current <= 1) {
+      await directoryPublisherRef.current?.unpublish(roomCode)
+    }
     if (nativeSessionRef.current) {
       await nativeSessionRef.current.stop()
       nativeSessionRef.current = null
@@ -592,7 +674,7 @@ export function RoomView({
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#090A0D] text-[#F5F7FA]">
       {/* Header */}
       <header className="pt-safe relative z-30 flex shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#111318]/90 px-3 py-2.5 backdrop-blur-md sm:px-4">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <img
             src="./favicon.svg"
             alt="Dissiew"
@@ -602,7 +684,7 @@ export function RoomView({
           <button
             type="button"
             onClick={handleCopyInvite}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#161920] px-2.5 py-1.5 text-xs transition hover:border-[#FF6B1A]/60"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#161920] px-2.5 py-1.5 text-xs transition hover:border-[#FF6B1A]/60"
             title="คัดลอกลิงก์เชิญเข้าห้อง"
           >
             <span className="font-mono font-bold tracking-widest text-[#FF9F1C]">
@@ -612,6 +694,34 @@ export function RoomView({
               <Check className="h-3.5 w-3.5 text-emerald-400" />
             ) : (
               <Copy className="h-3.5 w-3.5 text-[#9CA3AF]" />
+            )}
+          </button>
+
+          {/* Public / Private Live Toggle */}
+          <button
+            type="button"
+            onClick={handleTogglePrivacy}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+              isPublic
+                ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
+                : 'border-white/10 bg-[#161920] text-[#9CA3AF] hover:border-white/20 hover:text-white'
+            }`}
+            title={
+              isPublic
+                ? 'ห้องสาธารณะ — แตะเพื่อเปลี่ยนเป็นส่วนตัว'
+                : 'ห้องส่วนตัว — แตะเพื่อเปิดเป็นสาธารณะ'
+            }
+          >
+            {isPublic ? (
+              <>
+                <Globe className="h-3.5 w-3.5" />
+                <span className="hidden xs:inline sm:inline">สาธารณะ</span>
+              </>
+            ) : (
+              <>
+                <Lock className="h-3.5 w-3.5" />
+                <span className="hidden xs:inline sm:inline">ส่วนตัว</span>
+              </>
             )}
           </button>
 

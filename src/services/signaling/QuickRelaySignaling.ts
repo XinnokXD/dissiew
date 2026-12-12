@@ -271,6 +271,7 @@ export class QuickRelaySignaling implements SignalingAdapter {
         break
       }
       case 'leave': {
+        if (data.peerId === this.localPeer?.id) return
         if (this.peers.delete(data.peerId)) {
           this.lastSeen.delete(data.peerId)
           this.emitPeers()

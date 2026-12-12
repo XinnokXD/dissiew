@@ -8,9 +8,18 @@ import { loadConfig, loadUserProfile, saveUserProfile } from './utils/config'
 import { detectEnvironment } from './utils/environment'
 import { getRoomCodeFromUrl } from './utils/roomCode'
 
+export interface EnterRoomOptions {
+  roomCode: string
+  initialMuted: boolean
+  isPublic?: boolean
+  roomName?: string
+}
+
 interface ActiveRoomSession {
   roomCode: string
   initialMuted: boolean
+  isPublic: boolean
+  roomName: string
 }
 
 export default function App() {
@@ -46,9 +55,14 @@ export default function App() {
     saveUserProfile(next)
   }
 
-  const handleEnterRoom = (roomCode: string, initialMuted: boolean) => {
+  const handleEnterRoom = (options: EnterRoomOptions) => {
     setInviteRoomCode('')
-    setActiveRoom({ roomCode, initialMuted })
+    setActiveRoom({
+      roomCode: options.roomCode,
+      initialMuted: options.initialMuted,
+      isPublic: options.isPublic ?? false,
+      roomName: options.roomName?.trim() || `ห้องของ ${profile.name.trim() || 'Dissiew'}`,
+    })
   }
 
   const handleSaveConfig = (next: AppConfig) => {
@@ -67,6 +81,8 @@ export default function App() {
       {activeRoom ? (
         <RoomView
           roomCode={activeRoom.roomCode}
+          roomName={activeRoom.roomName}
+          initialIsPublic={activeRoom.isPublic}
           profile={profile}
           initialMuted={activeRoom.initialMuted}
           config={config}

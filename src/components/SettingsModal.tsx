@@ -40,6 +40,12 @@ const RTDB_RULES_TEMPLATE = `{
         ".read": true,
         ".write": true
       }
+    },
+    "publicRooms": {
+      ".read": true,
+      "$roomId": {
+        ".write": true
+      }
     }
   }
 }`

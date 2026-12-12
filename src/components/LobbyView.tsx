@@ -3,21 +3,29 @@ import {
   Check,
   Copy,
   Database,
+  Globe,
   Link2,
+  Loader2,
+  Lock,
   Mic,
   MicOff,
+  MonitorUp,
   Plus,
+  Radio,
   RefreshCw,
   Server,
   Settings,
   Sparkles,
   Users,
 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import type { EnterRoomOptions } from '../App'
+import { subscribePublicRooms } from '../services/directory/RoomDirectoryService'
 import {
   AVATAR_COLORS,
   AVATAR_EMOJIS,
   type AppConfig,
+  type PublicRoomListing,
   type UserProfile,
 } from '../types'
 import type { EnvironmentCapabilities } from '../utils/environment'
@@ -35,7 +43,7 @@ interface LobbyViewProps {
   profile: UserProfile
   inviteRoomCode: string
   onUpdateProfile: (next: UserProfile) => void
-  onEnterRoom: (roomCode: string, initialMuted: boolean) => void
+  onEnterRoom: (options: EnterRoomOptions) => void
   onOpenSettings: () => void
   onNotify: (title: string, message?: string, type?: 'info' | 'warning' | 'success') => void
 }
@@ -52,9 +60,23 @@ export function LobbyView({
 }: LobbyViewProps) {
   const [joinCode, setJoinCode] = useState(inviteRoomCode)
   const [createdCode, setCreatedCode] = useState(() => generateRoomCode())
+  const [roomNameInput, setRoomNameInput] = useState('')
+  const [createAsPublic, setCreateAsPublic] = useState(true)
   const [copiedCreateLink, setCopiedCreateLink] = useState(false)
   const [initialMuted, setInitialMuted] = useState(false)
   const [nameError, setNameError] = useState(false)
+
+  const [publicRooms, setPublicRooms] = useState<PublicRoomListing[]>([])
+  const [loadingRooms, setLoadingRooms] = useState(true)
+
+  useEffect(() => {
+    const unsubscribe = subscribePublicRooms(
+      config.firebase,
+      (rooms) => setPublicRooms(rooms),
+      (loading) => setLoadingRooms(loading),
+    )
+    return unsubscribe
+  }, [config.firebase])
 
   const displayName = profile.name.trim()
 
@@ -70,7 +92,26 @@ export function LobbyView({
 
   const handleCreateRoom = () => {
     if (!ensureValidName()) return
-    onEnterRoom(createdCode, initialMuted)
+    onEnterRoom({
+      roomCode: createdCode,
+      initialMuted,
+      isPublic: createAsPublic,
+      roomName: roomNameInput.trim() || `ห้องของ ${displayName}`,
+    })
+  }
+
+  const handleJoinPublicRoom = (room: PublicRoomListing) => {
+    if (!ensureValidName()) return
+    if (room.peerCount >= room.maxPeers) {
+      onNotify('ห้องเต็มแล้ว', `ห้อง ${room.roomName} มีผู้เข้าร่วมครบ ${room.maxPeers} คนแล้ว`, 'warning')
+      return
+    }
+    onEnterRoom({
+      roomCode: room.roomCode,
+      initialMuted,
+      isPublic: true,
+      roomName: room.roomName,
+    })
   }
 
   const handleJoinSubmit = (e: FormEvent) => {
@@ -81,11 +122,14 @@ export function LobbyView({
       onNotify('รหัสห้องไม่ถูกต้อง', 'กรุณากรอกรหัสห้อง 6 หลักให้ครบก่อนเข้าร่วม', 'warning')
       return
     }
-    onEnterRoom(normalized, initialMuted)
+    onEnterRoom({
+      roomCode: normalized,
+      initialMuted,
+      isPublic: false,
+    })
   }
 
   const handleJoinInputChange = (val: string) => {
-    // Support pasting full ?room=CODE URLs into the code box
     const match = val.match(/[?&]room=([A-Za-z0-9]{4,8})/i)
     if (match?.[1]) {
       setJoinCode(normalizeRoomCode(match[1]))
@@ -99,7 +143,11 @@ export function LobbyView({
     const ok = await copyToClipboard(url)
     if (ok) {
       setCopiedCreateLink(true)
-      onNotify('คัดลอกลิงก์เชิญแล้ว', `ส่งรหัสห้อง ${createdCode} ให้เพื่อนเข้าร่วมได้ทันที (สูงสุด 6 คน)`, 'success')
+      onNotify(
+        'คัดลอกลิงก์เชิญแล้ว',
+        `ส่งรหัสห้อง ${createdCode} ให้เพื่อนเข้าร่วมได้ทันที (สูงสุด 6 คน)`,
+        'success',
+      )
       setTimeout(() => setCopiedCreateLink(false), 2000)
     }
   }
@@ -159,8 +207,10 @@ export function LobbyView({
             <div className="flex items-start gap-2.5 text-xs">
               <Server className="mt-0.5 h-4 w-4 shrink-0 text-[#FF9F1C]" />
               <p className="leading-relaxed text-[#9CA3AF]">
-                <span className="font-semibold text-[#F5F7FA]">โหมดเชื่อมต่อด่วนพร้อมใช้งานข้าม 2 เครื่องทันที:</span>{' '}
-                สร้างห้องแล้วส่งลิงก์ให้อีกเครื่องเข้าได้เลยไม่ต้องตั้งค่า หรือใส่ Firebase ส่วนตัวและ TURN ได้ที่{' '}
+                <span className="font-semibold text-[#F5F7FA]">
+                  โหมดเชื่อมต่อด่วนพร้อมใช้งานข้าม 2 เครื่องทันที:
+                </span>{' '}
+                สร้างห้องสาธารณะให้เพื่อนกดเข้าจากหน้าแรกได้เลย หรือใส่ Firebase ส่วนตัวและ TURN ได้ที่{' '}
                 <span className="text-[#FF9F1C]">ตั้งค่าเซิร์ฟเวอร์</span>
               </p>
             </div>
@@ -194,7 +244,7 @@ export function LobbyView({
               type="button"
               onClick={() => {
                 if (ensureValidName()) {
-                  onEnterRoom(inviteRoomCode, initialMuted)
+                  onEnterRoom({ roomCode: inviteRoomCode, initialMuted, isPublic: false })
                 }
               }}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6B1A] px-4 py-2.5 text-xs font-bold text-black shadow-lg shadow-[#FF6B1A]/25 transition hover:bg-[#FF9F1C] active:scale-[0.98]"
@@ -322,6 +372,100 @@ export function LobbyView({
           </div>
         </section>
 
+        {/* Live Public Rooms Directory */}
+        <section className="rounded-3xl border border-white/8 bg-[#111318] p-4 shadow-xl sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                <Radio className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  ห้องสาธารณะที่เปิดอยู่
+                  {publicRooms.length > 0 && (
+                    <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-xs text-emerald-300">
+                      {publicRooms.length}
+                    </span>
+                  )}
+                </h2>
+                <p className="text-[11px] text-[#9CA3AF]">
+                  กดเข้าร่วมได้ทันทีไม่ต้องกรอกรหัส · อัปเดตสดอัตโนมัติ
+                </p>
+              </div>
+            </div>
+
+            {loadingRooms && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-[#6B7280]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF9F1C]" />
+                <span>กำลังค้นหา...</span>
+              </span>
+            )}
+          </div>
+
+          <div className="mt-3.5">
+            {publicRooms.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-[#090A0D]/70 px-4 py-5 text-center">
+                <p className="text-xs font-medium text-[#9CA3AF]">
+                  ยังไม่มีห้องสาธารณะที่เปิดอยู่ในตอนนี้
+                </p>
+                <p className="mt-1 text-[11px] text-[#6B7280]">
+                  สร้างห้องใหม่แบบ <span className="text-[#FF9F1C]">สาธารณะ</span> ด้านล่าง
+                  เพื่อให้เพื่อนเห็นและกดเข้ามาได้ทันที
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {publicRooms.map((room) => {
+                  const isFull = room.peerCount >= room.maxPeers
+                  return (
+                    <div
+                      key={room.roomCode}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-white/8 bg-[#161920] p-3 transition hover:border-[#FF6B1A]/45"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/10 text-xl"
+                          style={{ backgroundColor: `${room.hostColor}26` }}
+                        >
+                          {room.hostEmoji}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-white">{room.roomName}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#9CA3AF]">
+                            <span className="inline-flex items-center gap-1">
+                              <Users className="h-3 w-3 text-emerald-400" />
+                              {room.peerCount}/{room.maxPeers} คน
+                            </span>
+                            {room.hasScreenShare && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-[#FF6B1A]/18 px-1.5 py-0.5 text-[10px] font-semibold text-[#FF9F1C]">
+                                <MonitorUp className="h-2.5 w-2.5" />
+                                แชร์จออยู่
+                              </span>
+                            )}
+                            <span className="font-mono text-[10px] text-[#6B7280]">
+                              #{room.roomCode}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isFull}
+                        onClick={() => handleJoinPublicRoom(room)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#FF6B1A] px-3.5 py-2 text-xs font-bold text-black shadow-md shadow-[#FF6B1A]/20 transition hover:bg-[#FF9F1C] disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[#6B7280] active:scale-95"
+                      >
+                        <span>{isFull ? 'เต็ม' : 'เข้าห้อง'}</span>
+                        {!isFull && <ArrowRight className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
         {/* Create vs Join Actions */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {/* Create Room Card */}
@@ -340,15 +484,64 @@ export function LobbyView({
                 </span>
               </div>
 
-              <p className="text-xs leading-relaxed text-[#9CA3AF]">
-                สร้างห้องคุยเสียงและแชร์หน้าจอส่วนตัว แล้วคัดลอกลิงก์เชิญส่งให้เพื่อนคลิกเดียว
+              {/* Room name input */}
+              <div>
+                <label
+                  htmlFor="room-name-input"
+                  className="mb-1 block text-[11px] font-medium text-[#9CA3AF]"
+                >
+                  ชื่อห้อง (ไม่บังคับ)
+                </label>
+                <input
+                  id="room-name-input"
+                  type="text"
+                  maxLength={32}
+                  value={roomNameInput}
+                  onChange={(e) => setRoomNameInput(e.target.value)}
+                  placeholder="เช่น ห้องคุยเล่น, ดูหนัง, เล่นเกม..."
+                  className="h-10 w-full rounded-xl border border-white/10 bg-[#090A0D] px-3 text-xs text-white placeholder-[#4B5563] focus:border-[#FF6B1A] focus:outline-none"
+                />
+              </div>
+
+              {/* Public vs Private toggle */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-white/8 bg-[#090A0D] p-1">
+                <button
+                  type="button"
+                  onClick={() => setCreateAsPublic(true)}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+                    createAsPublic
+                      ? 'bg-[#FF6B1A] text-black shadow-sm'
+                      : 'text-[#9CA3AF] hover:text-white'
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>สาธารณะ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateAsPublic(false)}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
+                    !createAsPublic
+                      ? 'bg-[#262B36] text-white shadow-sm'
+                      : 'text-[#9CA3AF] hover:text-white'
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>ส่วนตัว</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-[#9CA3AF]">
+                {createAsPublic
+                  ? 'แสดงห้องบนหน้าแรกให้ทุกคนเห็นและกดเข้าได้ทันที (เปลี่ยนเป็นส่วนตัวทีหลังได้)'
+                  : 'ซ่อนจากหน้าแรก เข้าได้เฉพาะคนที่มีรหัสห้องหรือลิงก์เชิญ'}
               </p>
 
               {/* Generated 6-char room code + Copy Invite Link */}
-              <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-[#090A0D] px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-[#090A0D] px-3.5 py-2">
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] font-medium text-[#6B7280]">รหัส</span>
-                  <span className="font-mono text-lg font-bold tracking-[0.2em] text-[#FF9F1C]">
+                  <span className="font-mono text-base font-bold tracking-[0.2em] text-[#FF9F1C]">
                     {createdCode}
                   </span>
                 </div>
@@ -356,7 +549,7 @@ export function LobbyView({
                   <button
                     type="button"
                     onClick={() => setCreatedCode(generateRoomCode())}
-                    className="rounded-lg p-2 text-[#9CA3AF] transition hover:bg-white/5 hover:text-white"
+                    className="rounded-lg p-1.5 text-[#9CA3AF] transition hover:bg-white/5 hover:text-white"
                     aria-label="สุ่มรหัสห้องใหม่"
                     title="สุ่มรหัสใหม่"
                   >
@@ -389,7 +582,7 @@ export function LobbyView({
               className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#FF6B1A] px-4 text-sm font-bold text-black shadow-lg shadow-[#FF6B1A]/20 transition hover:bg-[#FF9F1C] active:scale-[0.98]"
             >
               <Plus className="h-4 w-4" />
-              <span>สร้างและเข้าห้องเลย</span>
+              <span>{createAsPublic ? 'สร้างห้องสาธารณะ' : 'สร้างห้องส่วนตัว'}</span>
             </button>
           </section>
 
@@ -403,11 +596,11 @@ export function LobbyView({
                 <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/8 text-[#FF9F1C]">
                   <ArrowRight className="h-4 w-4" />
                 </div>
-                <h2 className="text-base font-bold text-white">เข้าร่วมห้อง</h2>
+                <h2 className="text-base font-bold text-white">เข้าห้องด้วยรหัส</h2>
               </div>
 
               <p className="text-xs leading-relaxed text-[#9CA3AF]">
-                กรอกรหัสห้อง 6 หลัก หรือวางลิงก์คำเชิญจากเพื่อน
+                สำหรับเข้าห้องส่วนตัว — กรอกรหัสห้อง 6 หลัก หรือวางลิงก์คำเชิญจากเพื่อน
               </p>
 
               <div>
