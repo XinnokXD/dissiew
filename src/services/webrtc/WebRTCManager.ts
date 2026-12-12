@@ -702,8 +702,11 @@ export class WebRTCManager {
         screenStreams.set(peerId, state.remoteVideoStream)
       }
 
-      if (state.remoteAudioStream.getAudioTracks().length > 0) {
-        audioStreams.set(peerId, state.remoteAudioStream)
+      const liveAudioTracks = state.remoteAudioStream
+        .getAudioTracks()
+        .filter((t) => t.readyState === 'live')
+      if (liveAudioTracks.length > 0) {
+        audioStreams.set(peerId, new MediaStream(liveAudioTracks))
       }
     }
 

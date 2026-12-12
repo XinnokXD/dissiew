@@ -1,5 +1,6 @@
 package app.dissiew.voice;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -8,11 +9,16 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
@@ -27,6 +33,7 @@ import android.view.WindowManager;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -42,9 +49,11 @@ public class ScreenCaptureService extends Service {
 
     private static final String CHANNEL_ID = "dissiew_screen_capture";
     private static final int NOTIFICATION_ID = 4201;
+    private static final int AUDIO_SAMPLE_RATE = 24000;
 
     public interface FrameListener {
         void onFrame(String base64Jpeg, int width, int height);
+        void onAudio(String base64Pcm16, int sampleRate);
         void onStopped();
     }
 
@@ -57,6 +66,9 @@ public class ScreenCaptureService extends Service {
     private ImageReader imageReader;
     private HandlerThread captureThread;
     private Handler captureHandler;
+    private AudioRecord audioRecord;
+    private Thread audioThread;
+    private volatile boolean capturingAudio = false;
     private long lastFrameTimeMs = 0L;
     private int captureWidth = 720;
     private int captureHeight = 1280;
@@ -229,6 +241,97 @@ public class ScreenCaptureService extends Service {
                 null,
                 captureHandler
         );
+
+        startInternalAudioCapture();
+    }
+
+    private void startInternalAudioCapture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || mediaProjection == null) {
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+
+        try {
+            AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build();
+
+            AudioFormat format = new AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(AUDIO_SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .build();
+
+            int minBuf = AudioRecord.getMinBufferSize(
+                    AUDIO_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+            );
+            int chunkBytes = 1920; // 40ms of 24kHz 16-bit mono PCM
+            int bufferSize = Math.max(minBuf * 2, chunkBytes * 4);
+
+            AudioRecord record = new AudioRecord.Builder()
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferSize)
+                    .setAudioPlaybackCaptureConfig(config)
+                    .build();
+
+            if (record.getState() != AudioRecord.STATE_INITIALIZED) {
+                record.release();
+                return;
+            }
+
+            audioRecord = record;
+            capturingAudio = true;
+            record.startRecording();
+
+            audioThread = new Thread(() -> {
+                byte[] pcmBuf = new byte[chunkBytes];
+                while (capturingAudio) {
+                    try {
+                        int read = record.read(pcmBuf, 0, pcmBuf.length);
+                        if (read > 0) {
+                            String b64 = Base64.encodeToString(pcmBuf, 0, read, Base64.NO_WRAP);
+                            FrameListener listener = frameListener;
+                            if (listener != null) {
+                                listener.onAudio(b64, AUDIO_SAMPLE_RATE);
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        break;
+                    }
+                }
+            }, "DissiewAudioCapture");
+            audioThread.start();
+        } catch (Throwable ignored) {
+            // If OS blocks internal audio capture, keep video sharing running cleanly
+        }
+    }
+
+    private void stopInternalAudioCapture() {
+        capturingAudio = false;
+        if (audioRecord != null) {
+            try {
+                audioRecord.stop();
+            } catch (Throwable ignored) {
+                // ignore
+            }
+            try {
+                audioRecord.release();
+            } catch (Throwable ignored) {
+                // ignore
+            }
+            audioRecord = null;
+        }
+        if (audioThread != null) {
+            audioThread.interrupt();
+            audioThread = null;
+        }
     }
 
     private void createNotificationChannel() {
@@ -266,7 +369,7 @@ public class ScreenCaptureService extends Service {
         );
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Dissiew กำลังแชร์หน้าจอ")
+                .setContentTitle("Dissiew กำลังแชร์หน้าจอและเสียง")
                 .setContentText("แตะเพื่อกลับไปที่ห้อง หรือกดหยุดแชร์")
                 .setSmallIcon(android.R.drawable.ic_menu_share)
                 .setOngoing(true)
@@ -276,6 +379,7 @@ public class ScreenCaptureService extends Service {
     }
 
     private void cleanupProjection() {
+        stopInternalAudioCapture();
         if (virtualDisplay != null) {
             virtualDisplay.release();
             virtualDisplay = null;

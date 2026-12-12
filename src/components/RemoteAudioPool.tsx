@@ -1,32 +1,37 @@
 import { Volume2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-interface RemoteAudioElementProps {
-  peerId: string
-  stream: MediaStream
+interface RemoteTrackAudioProps {
+  track: MediaStreamTrack
   volume: number
   deafened: boolean
   sinkId: string
   onAutoplayBlocked: () => void
 }
 
-function RemoteAudioElement({
-  stream,
+/**
+ * HTML <audio> elements only render the first audio track of a MediaStream.
+ * Rendering one <audio> element per remote MediaStreamTrack guarantees that
+ * BOTH microphone voice AND screen-share system audio play simultaneously.
+ */
+function RemoteTrackAudio({
+  track,
   volume,
   deafened,
   sinkId,
   onAutoplayBlocked,
-}: RemoteAudioElementProps) {
+}: RemoteTrackAudioProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const singleTrackStream = useMemo(() => new MediaStream([track]), [track])
 
   useEffect(() => {
     const el = audioRef.current
     if (!el) return
-    el.srcObject = stream
+    el.srcObject = singleTrackStream
     el.play().catch(() => {
       onAutoplayBlocked()
     })
-  }, [stream, onAutoplayBlocked])
+  }, [singleTrackStream, onAutoplayBlocked])
 
   useEffect(() => {
     const el = audioRef.current
@@ -70,15 +75,21 @@ export function RemoteAudioPool({
     setAutoplayBlocked(false)
   }
 
-  const entries = Array.from(audioStreams.entries())
+  const audioTrackItems: { key: string; track: MediaStreamTrack }[] = []
+  for (const [peerId, stream] of audioStreams.entries()) {
+    for (const track of stream.getAudioTracks()) {
+      if (track.readyState === 'live') {
+        audioTrackItems.push({ key: `${peerId}:${track.id}`, track })
+      }
+    }
+  }
 
   return (
     <>
-      {entries.map(([peerId, stream]) => (
-        <RemoteAudioElement
-          key={peerId}
-          peerId={peerId}
-          stream={stream}
+      {audioTrackItems.map(({ key, track }) => (
+        <RemoteTrackAudio
+          key={key}
+          track={track}
           volume={volume}
           deafened={deafened}
           sinkId={sinkId}
@@ -86,7 +97,7 @@ export function RemoteAudioPool({
         />
       ))}
 
-      {autoplayBlocked && entries.length > 0 && (
+      {autoplayBlocked && audioTrackItems.length > 0 && (
         <div className="mx-auto mb-2 flex max-w-md items-center justify-between gap-3 rounded-xl border border-[#FF9F1C]/40 bg-[#FF6B1A]/15 px-3.5 py-2 text-xs">
           <span className="text-[#FFE0C2]">
             เบราว์เซอร์หยุดเสียงชั่วคราว · แตะเพื่อเปิดเสียงห้องสนทนา
