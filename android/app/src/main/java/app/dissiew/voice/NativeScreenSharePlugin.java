@@ -60,10 +60,11 @@ public class NativeScreenSharePlugin extends Plugin {
             }
 
             @Override
-            public void onAudio(String base64Pcm16, int sampleRate) {
+            public void onAudio(String base64Pcm16, int sampleRate, int channels) {
                 JSObject payload = new JSObject();
                 payload.put("data", base64Pcm16);
                 payload.put("sampleRate", sampleRate);
+                payload.put("channels", channels);
                 notifyListeners("audio", payload);
             }
 

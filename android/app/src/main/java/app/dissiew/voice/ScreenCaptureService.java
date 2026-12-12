@@ -49,17 +49,18 @@ public class ScreenCaptureService extends Service {
 
     private static final String CHANNEL_ID = "dissiew_screen_capture";
     private static final int NOTIFICATION_ID = 4201;
-    private static final int AUDIO_SAMPLE_RATE = 24000;
+    private static final int AUDIO_SAMPLE_RATE = 48000;
+    private static final int AUDIO_CHANNELS = 2;
 
     public interface FrameListener {
         void onFrame(String base64Jpeg, int width, int height);
-        void onAudio(String base64Pcm16, int sampleRate);
+        void onAudio(String base64Pcm16, int sampleRate, int channels);
         void onStopped();
     }
 
     private static volatile FrameListener frameListener;
-    private static volatile int targetFps = 20;
-    private static volatile int targetJpegQuality = 68;
+    private static volatile int targetFps = 30;
+    private static volatile int targetJpegQuality = 82;
 
     private MediaProjection mediaProjection;
     private VirtualDisplay virtualDisplay;
@@ -172,17 +173,23 @@ public class ScreenCaptureService extends Service {
         int screenH = Math.max(640, metrics.heightPixels);
         int density = Math.max(160, metrics.densityDpi);
 
-        int maxLongSide = Math.max(480, Math.min(1280, maxHeight));
-        float scale = 1.0f;
+        // Scale by SHORT side so 720p on a 1080x2400 phone is crisp 720x1600 (not blurry 324x720)
+        int targetShortSide = Math.max(480, Math.min(1080, maxHeight));
+        int shortSide = Math.min(screenW, screenH);
         int longSide = Math.max(screenW, screenH);
-        if (longSide > maxLongSide) {
-            scale = (float) maxLongSide / (float) longSide;
+        float scale = 1.0f;
+        if (shortSide > targetShortSide) {
+            scale = (float) targetShortSide / (float) shortSide;
+        }
+        // Cap long side at 1920px so JPEG encoding stays fast and smooth
+        if (longSide * scale > 1920f) {
+            scale = 1920f / (float) longSide;
         }
 
-        captureWidth = Math.max(240, ((int) (screenW * scale)) & ~1);
-        captureHeight = Math.max(240, ((int) (screenH * scale)) & ~1);
+        captureWidth = Math.max(320, ((int) (screenW * scale)) & ~1);
+        captureHeight = Math.max(320, ((int) (screenH * scale)) & ~1);
 
-        imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2);
+        imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 3);
         imageReader.setOnImageAvailableListener(reader -> {
             Image image = null;
             try {
@@ -264,16 +271,17 @@ public class ScreenCaptureService extends Service {
             AudioFormat format = new AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(AUDIO_SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
                     .build();
 
             int minBuf = AudioRecord.getMinBufferSize(
                     AUDIO_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.CHANNEL_IN_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT
             );
-            int chunkBytes = 1920; // 40ms of 24kHz 16-bit mono PCM
-            int bufferSize = Math.max(minBuf * 2, chunkBytes * 4);
+            // 40ms of 48kHz 16-bit stereo PCM = 48000 * 2ch * 2bytes * 0.04 = 7680 bytes
+            int chunkBytes = 7680;
+            int bufferSize = Math.max(minBuf * 3, chunkBytes * 6);
 
             AudioRecord record = new AudioRecord.Builder()
                     .setAudioFormat(format)
@@ -291,6 +299,7 @@ public class ScreenCaptureService extends Service {
             record.startRecording();
 
             audioThread = new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
                 byte[] pcmBuf = new byte[chunkBytes];
                 while (capturingAudio) {
                     try {
@@ -299,7 +308,7 @@ public class ScreenCaptureService extends Service {
                             String b64 = Base64.encodeToString(pcmBuf, 0, read, Base64.NO_WRAP);
                             FrameListener listener = frameListener;
                             if (listener != null) {
-                                listener.onAudio(b64, AUDIO_SAMPLE_RATE);
+                                listener.onAudio(b64, AUDIO_SAMPLE_RATE, AUDIO_CHANNELS);
                             }
                         }
                     } catch (Throwable ignored) {

@@ -366,6 +366,13 @@ export class WebRTCManager {
         // ignore unsupported contentHint
       }
     }
+    if (audioTrack && 'contentHint' in audioTrack) {
+      try {
+        audioTrack.contentHint = 'music'
+      } catch {
+        // ignore unsupported contentHint
+      }
+    }
 
     videoTrack.onended = () => {
       void this.stopScreenShare(true)
@@ -384,6 +391,7 @@ export class WebRTCManager {
         } else {
           state.screenAudioSender = state.pc.addTrack(audioTrack, stream)
         }
+        void this.applyScreenAudioQuality(state.screenAudioSender)
       } else if (state.screenAudioSender) {
         await state.screenAudioSender.replaceTrack(null).catch(() => undefined)
       }
@@ -529,6 +537,7 @@ export class WebRTCManager {
       this.localScreenAudioTrack.readyState === 'live'
     ) {
       state.screenAudioSender = pc.addTrack(this.localScreenAudioTrack, this.localScreenStream)
+      void this.applyScreenAudioQuality(state.screenAudioSender)
     }
 
     pc.onnegotiationneeded = async () => {
@@ -725,15 +734,31 @@ export class WebRTCManager {
     await Promise.all(tasks)
   }
 
+  private async applyScreenAudioQuality(sender: RTCRtpSender): Promise<void> {
+    try {
+      const params = sender.getParameters()
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}]
+      }
+      params.encodings[0].maxBitrate = 128_000
+      await sender.setParameters(params)
+    } catch {
+      // ignore if browser doesn't allow audio sender bitrate tuning
+    }
+  }
+
   private async applyQualityToSender(
     sender: RTCRtpSender,
     track: MediaStreamTrack,
   ): Promise<void> {
     const preset = QUALITY_PRESETS[this.currentQuality]
-    const targetBitrate = Math.max(150_000, Math.round(preset.maxBitrateBps * this.bitrateMultiplier))
+    const targetBitrate = Math.max(250_000, Math.round(preset.maxBitrateBps * this.bitrateMultiplier))
     const settings = track.getSettings()
-    const sourceHeight = settings.height && settings.height > 0 ? settings.height : 1080
-    const scaleDown = Math.max(1, Number((sourceHeight / preset.targetHeight).toFixed(2)))
+    const w = settings.width && settings.width > 0 ? settings.width : 0
+    const h = settings.height && settings.height > 0 ? settings.height : 0
+    // Always measure resolution by SHORT side so portrait phone screens (e.g. 720x1600) are NOT downscaled 2-3x
+    const sourceShortSide = w > 0 && h > 0 ? Math.min(w, h) : h || 1080
+    const scaleDown = Math.max(1, Number((sourceShortSide / preset.targetHeight).toFixed(2)))
 
     try {
       await track
@@ -747,13 +772,15 @@ export class WebRTCManager {
         params.encodings = [{}]
       }
 
+      params.degradationPreference =
+        this.currentQuality === 'hd60' ? 'balanced' : 'maintain-resolution'
       params.encodings[0].maxBitrate = targetBitrate
       params.encodings[0].maxFramerate = preset.maxFramerate
       params.encodings[0].scaleResolutionDownBy = scaleDown
 
       await sender.setParameters(params)
     } catch {
-      // Fallback: some mobile browsers reject scaleResolutionDownBy or maxFramerate on display tracks
+      // Fallback: some mobile browsers reject scaleResolutionDownBy, degradationPreference, or maxFramerate
       try {
         const params = sender.getParameters()
         if (!params.encodings || params.encodings.length === 0) {
