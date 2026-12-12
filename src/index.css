@@ -17,17 +17,18 @@
 
 @layer base {
   html,
-  body,
-  #root {
-    min-height: 100dvh;
+  body {
+    min-height: 100%;
     background-color: #090A0D;
     color: #F5F7FA;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
   }
 
-  body {
-    overflow-x: hidden;
+  #root {
+    min-height: 100dvh;
   }
 }
 

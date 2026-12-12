@@ -1,9 +1,12 @@
+import { Capacitor } from '@capacitor/core'
+
 export interface EnvironmentCapabilities {
   isSecureContext: boolean
   isLocalhost: boolean
   isMobile: boolean
   isIOS: boolean
   isAndroid: boolean
+  isNativeApp: boolean
   isInAppBrowser: boolean
   inAppBrowserName: string | null
   supportsGetDisplayMedia: boolean
@@ -16,13 +19,15 @@ export interface EnvironmentCapabilities {
 export function detectEnvironment(): EnvironmentCapabilities {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : ''
   const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
+  const isNativeApp = Capacitor.isNativePlatform()
   const isLocalhost =
     hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
 
   const isSecureContext =
-    typeof window !== 'undefined'
+    isNativeApp ||
+    (typeof window !== 'undefined'
       ? Boolean(window.isSecureContext || window.location.protocol === 'https:' || isLocalhost)
-      : false
+      : false)
 
   const isIOS =
     /iPad|iPhone|iPod/i.test(ua) ||
@@ -33,20 +38,22 @@ export function detectEnvironment(): EnvironmentCapabilities {
   const isMobile = isIOS || isAndroid || /Mobi|Mobile/i.test(ua)
 
   let inAppBrowserName: string | null = null
-  if (/\bLine\//i.test(ua)) {
-    inAppBrowserName = 'LINE'
-  } else if (/Messenger/i.test(ua)) {
-    inAppBrowserName = 'Messenger'
-  } else if (/FBAN|FBAV|FB_IAB/i.test(ua)) {
-    inAppBrowserName = 'Facebook'
-  } else if (/Instagram/i.test(ua)) {
-    inAppBrowserName = 'Instagram'
-  } else if (/TikTok|BytedanceWebview/i.test(ua)) {
-    inAppBrowserName = 'TikTok'
-  } else if (/MicroMessenger/i.test(ua)) {
-    inAppBrowserName = 'WeChat'
-  } else if (isAndroid && /; wv\)/i.test(ua)) {
-    inAppBrowserName = 'In-App WebView'
+  if (!isNativeApp) {
+    if (/\bLine\//i.test(ua)) {
+      inAppBrowserName = 'LINE'
+    } else if (/Messenger/i.test(ua)) {
+      inAppBrowserName = 'Messenger'
+    } else if (/FBAN|FBAV|FB_IAB/i.test(ua)) {
+      inAppBrowserName = 'Facebook'
+    } else if (/Instagram/i.test(ua)) {
+      inAppBrowserName = 'Instagram'
+    } else if (/TikTok|BytedanceWebview/i.test(ua)) {
+      inAppBrowserName = 'TikTok'
+    } else if (/MicroMessenger/i.test(ua)) {
+      inAppBrowserName = 'WeChat'
+    } else if (isAndroid && /; wv\)/i.test(ua)) {
+      inAppBrowserName = 'In-App WebView'
+    }
   }
 
   const isInAppBrowser = inAppBrowserName !== null
@@ -82,6 +89,7 @@ export function detectEnvironment(): EnvironmentCapabilities {
     isMobile,
     isIOS,
     isAndroid,
+    isNativeApp,
     isInAppBrowser,
     inAppBrowserName,
     supportsGetDisplayMedia,

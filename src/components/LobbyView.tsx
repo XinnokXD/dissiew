@@ -13,7 +13,6 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  Server,
   Settings,
   Sparkles,
   Users,
@@ -156,20 +155,20 @@ export function LobbyView({
 
   return (
     <div className="min-h-[100dvh] bg-[#090A0D] text-[#F5F7FA]">
-      <div className="mx-auto flex max-w-4xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-8">
+      <div className="pt-safe mx-auto flex max-w-4xl flex-col gap-4 px-4 pb-10 sm:gap-5 sm:px-6 sm:py-8">
         {/* Top bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-3">
             <img
               src="./favicon.svg"
               alt="โลโก้ Dissiew"
-              className="h-10 w-10 rounded-xl border border-white/10 shadow-lg shadow-[#FF6B1A]/15"
+              className="h-9 w-9 rounded-xl border border-white/10 shadow-lg shadow-[#FF6B1A]/15 sm:h-10 sm:w-10"
             />
             <div>
-              <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              <h1 className="text-lg font-extrabold tracking-tight text-white sm:text-2xl">
                 Dissiew
               </h1>
-              <p className="text-xs text-[#9CA3AF]">
+              <p className="text-[11px] text-[#9CA3AF] sm:text-xs">
                 คุยเสียงและแชร์หน้าจอเรียลไทม์
               </p>
             </div>
@@ -184,45 +183,22 @@ export function LobbyView({
               }`}
             >
               <Database className="h-3 w-3" />
-              <span>{isFirebaseConfigured ? 'Firebase RTDB' : 'โหมดเชื่อมต่อด่วน'}</span>
+              <span>{isFirebaseConfigured ? 'Firebase RTDB' : 'เชื่อมต่อด่วน'}</span>
             </span>
 
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#161920] px-3 py-2 text-xs font-semibold text-[#F5F7FA] transition hover:border-[#FF6B1A]/60 hover:bg-[#1C2029]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#161920] px-3 py-1.5 text-xs font-semibold text-[#F5F7FA] transition hover:border-[#FF6B1A]/60 hover:bg-[#1C2029]"
             >
               <Settings className="h-3.5 w-3.5 text-[#FF9F1C]" />
-              <span>ตั้งค่าเซิร์ฟเวอร์</span>
+              <span>ตั้งค่า</span>
             </button>
           </div>
         </header>
 
-        {/* Security / In-App Browser Warnings */}
+        {/* Compact Security / In-App Browser Warnings (hidden inside native APK) */}
         <EnvAlerts env={env} />
-
-        {/* Quick Relay Mode notice when Firebase is not configured */}
-        {!isFirebaseConfigured && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-white/8 bg-[#111318] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5 text-xs">
-              <Server className="mt-0.5 h-4 w-4 shrink-0 text-[#FF9F1C]" />
-              <p className="leading-relaxed text-[#9CA3AF]">
-                <span className="font-semibold text-[#F5F7FA]">
-                  โหมดเชื่อมต่อด่วนพร้อมใช้งานข้าม 2 เครื่องทันที:
-                </span>{' '}
-                สร้างห้องสาธารณะให้เพื่อนกดเข้าจากหน้าแรกได้เลย หรือใส่ Firebase ส่วนตัวและ TURN ได้ที่{' '}
-                <span className="text-[#FF9F1C]">ตั้งค่าเซิร์ฟเวอร์</span>
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="shrink-0 rounded-xl border border-[#FF6B1A]/40 bg-[#FF6B1A]/15 px-3 py-1.5 text-xs font-semibold text-[#FF9F1C] transition hover:bg-[#FF6B1A]/25"
-            >
-              ตั้งค่า Firebase
-            </button>
-          </div>
-        )}
 
         {/* ?room=CODE invite callout */}
         {inviteRoomCode && (

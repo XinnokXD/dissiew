@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dissiew-shell-v5';
+const CACHE_NAME = 'dissiew-shell-v6';
 const PRECACHE_URLS = [
   './',
   './manifest.json',

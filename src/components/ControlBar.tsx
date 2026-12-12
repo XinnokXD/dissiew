@@ -203,41 +203,43 @@ export function ControlBar({
         </div>
       )}
 
-      {/* Floating thumb-friendly bottom bar */}
-      <div className="flex w-full max-w-xl items-center justify-between gap-1.5 rounded-3xl border border-white/10 bg-[#111318]/92 px-2.5 py-2 shadow-2xl backdrop-blur-xl sm:gap-2.5 sm:px-3.5">
+      {/* Floating thumb-friendly bottom bar — guaranteed fit on 360px+ screens */}
+      <div className="flex w-full max-w-xl items-center justify-between gap-1 rounded-3xl border border-white/10 bg-[#111318]/92 px-2 py-2 shadow-2xl backdrop-blur-xl sm:gap-2 sm:px-3">
         {/* Mic Mute/Unmute */}
         <button
           type="button"
           onClick={onToggleMic}
-          className={`flex h-12 min-w-12 flex-1 items-center justify-center gap-2 rounded-2xl px-3 text-xs font-semibold transition active:scale-95 ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-2xl text-xs font-semibold transition active:scale-95 sm:h-12 sm:w-auto sm:flex-1 sm:px-3 ${
             micMuted
               ? 'border border-rose-500/35 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
               : 'border border-white/10 bg-[#1C2029] text-[#F5F7FA] hover:border-[#FF6B1A]/60'
           }`}
           aria-label={micMuted ? 'เปิดไมโครโฟน' : 'ปิดไมโครโฟน'}
+          title={micMuted ? 'เปิดไมค์' : 'ปิดไมค์'}
         >
           {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5 text-[#FF9F1C]" />}
           <span className="hidden sm:inline">{micMuted ? 'เปิดไมค์' : 'ไมค์เปิด'}</span>
         </button>
 
         {/* Share Screen + Quality Split Button */}
-        <div className="flex flex-[1.35] items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 sm:flex-[1.3] sm:gap-1">
           <button
             type="button"
             onClick={onToggleScreenShare}
-            className={`flex h-12 flex-1 items-center justify-center gap-2 rounded-l-2xl px-3 text-xs font-bold transition active:scale-95 ${
+            className={`flex h-11 min-w-10 flex-1 items-center justify-center gap-1.5 rounded-l-2xl px-2 text-xs font-bold transition active:scale-95 sm:h-12 sm:px-3 ${
               isSharingScreen
                 ? 'bg-[#FF6B1A] text-black shadow-lg shadow-[#FF6B1A]/25 hover:bg-[#FF9F1C]'
                 : 'border border-white/10 bg-[#1C2029] text-[#F5F7FA] hover:border-[#FF6B1A]/60'
             }`}
             aria-label={isSharingScreen ? 'หยุดแชร์หน้าจอ' : 'แชร์หน้าจอ'}
+            title={isSharingScreen ? 'หยุดแชร์หน้าจอ' : 'แชร์หน้าจอ'}
           >
             {isSharingScreen ? (
               <MonitorOff className="h-5 w-5 shrink-0" />
             ) : (
               <MonitorUp className="h-5 w-5 shrink-0 text-[#FF6B1A]" />
             )}
-            <span className="truncate">
+            <span className="hidden truncate sm:inline">
               {isSharingScreen ? 'หยุดแชร์' : 'แชร์จอ'}
             </span>
           </button>
@@ -245,7 +247,7 @@ export function ControlBar({
           <button
             type="button"
             onClick={() => setOpenMenu((m) => (m === 'quality' ? null : 'quality'))}
-            className={`flex h-12 items-center gap-1 rounded-r-2xl border px-2 text-[11px] font-mono font-semibold transition ${
+            className={`flex h-11 w-7 shrink-0 items-center justify-center gap-1 rounded-r-2xl border text-[11px] font-mono font-semibold transition sm:h-12 sm:w-auto sm:px-2.5 ${
               openMenu === 'quality'
                 ? 'border-[#FF6B1A] bg-[#FF6B1A]/20 text-[#FF9F1C]'
                 : 'border-white/10 bg-[#161920] text-[#D1D5DB] hover:border-white/20'
@@ -257,7 +259,7 @@ export function ControlBar({
             <span className="hidden sm:inline">
               {streamQuality === 'saver' ? '480p' : streamQuality === 'smooth' ? '720p' : '1080p'}
             </span>
-            <ChevronUp className="h-3.5 w-3.5 text-[#6B7280]" />
+            <ChevronUp className="hidden h-3.5 w-3.5 text-[#6B7280] sm:inline" />
           </button>
         </div>
 
@@ -265,13 +267,13 @@ export function ControlBar({
         <button
           type="button"
           onClick={onToggleCameraShare}
-          className={`flex h-12 min-w-11 items-center justify-center rounded-2xl border px-2.5 transition active:scale-95 ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95 sm:h-12 sm:w-12 ${
             isSharingCamera
               ? 'border-[#FF6B1A] bg-[#FF6B1A] text-black shadow-lg shadow-[#FF6B1A]/25 hover:bg-[#FF9F1C]'
               : 'border-white/10 bg-[#1C2029] text-[#F5F7FA] hover:border-[#FF6B1A]/60'
           }`}
           aria-label={isSharingCamera ? 'ปิดกล้อง' : 'แชร์กล้อง'}
-          title={isSharingCamera ? 'ปิดกล้อง' : 'แชร์กล้อง (รองรับมือถือ Android/iOS)'}
+          title={isSharingCamera ? 'ปิดกล้อง' : 'แชร์กล้อง'}
         >
           {isSharingCamera ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5 text-[#FF9F1C]" />}
         </button>
@@ -280,7 +282,7 @@ export function ControlBar({
         <button
           type="button"
           onClick={() => setOpenMenu((m) => (m === 'audio' ? null : 'audio'))}
-          className={`flex h-12 min-w-12 items-center justify-center rounded-2xl border px-3 transition active:scale-95 ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95 sm:h-12 sm:w-12 ${
             deafened
               ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
               : openMenu === 'audio'
@@ -300,7 +302,7 @@ export function ControlBar({
             setOpenMenu(null)
             onOpenChat()
           }}
-          className="relative flex h-12 min-w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#1C2029] px-3 text-[#F5F7FA] transition hover:border-[#FF6B1A]/60 active:scale-95"
+          className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-[#1C2029] text-[#F5F7FA] transition hover:border-[#FF6B1A]/60 active:scale-95 sm:h-12 sm:w-12"
           aria-label="เปิดแชทในห้อง"
           title="แชทในห้อง"
         >
@@ -316,7 +318,7 @@ export function ControlBar({
         <button
           type="button"
           onClick={onLeaveRoom}
-          className="flex h-12 min-w-12 items-center justify-center rounded-2xl bg-rose-600 px-3.5 text-white shadow-lg shadow-rose-950/50 transition hover:bg-rose-500 active:scale-95"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-600 text-white shadow-lg shadow-rose-950/50 transition hover:bg-rose-500 active:scale-95 sm:h-12 sm:w-12"
           aria-label="ออกจากสาย"
           title="ออกจากห้อง"
         >
