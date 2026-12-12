@@ -55,10 +55,11 @@ export async function stopNativeVoiceCallService(): Promise<void> {
 
 function qualityToNativeParams(quality: StreamQuality) {
   const preset = QUALITY_PRESETS[quality]
+  // Cap Android native capture at 35fps so CPU stays cool and WebRTC never triggers 180p/360p CPU downscaling
   return {
     maxHeight: preset.targetHeight,
-    fps: Math.min(60, preset.maxFramerate),
-    jpegQuality: quality === 'saver' ? 70 : quality === 'smooth' ? 76 : quality === 'hd60' ? 72 : 80,
+    fps: Math.min(35, preset.maxFramerate),
+    jpegQuality: quality === 'saver' ? 68 : quality === 'smooth' ? 75 : quality === 'hd60' ? 72 : 78,
   }
 }
 

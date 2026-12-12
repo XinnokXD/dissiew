@@ -82,6 +82,10 @@ public class ScreenCaptureService extends Service {
     private long lastFrameTimeMs = 0L;
     private int captureWidth = 640;
     private int captureHeight = 1280;
+    private int activeMaxHeight = 720;
+    private int activeDensity = 320;
+    private DisplayManager displayManager;
+    private DisplayManager.DisplayListener displayListener;
     private boolean notifiedStop = false;
 
     // Reusable buffers to minimize GC pauses during high-FPS capture
@@ -329,6 +333,35 @@ public class ScreenCaptureService extends Service {
             }
         }, captureHandler);
 
+        activeMaxHeight = maxHeight;
+        int[] dims = computeCaptureDimensions(maxHeight);
+        captureWidth = dims[0];
+        captureHeight = dims[1];
+        activeDensity = dims[2];
+
+        imageReader = createConfiguredImageReader(captureWidth, captureHeight);
+
+        virtualDisplay = mediaProjection.createVirtualDisplay(
+                "DissiewScreen",
+                captureWidth,
+                captureHeight,
+                activeDensity,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.getSurface(),
+                null,
+                captureHandler
+        );
+
+        registerRotationListener();
+        startInternalAudioCapture();
+
+        StatusListener listener = statusListener;
+        if (listener != null) {
+            listener.onStarted(activeStreamPort, captureWidth, captureHeight);
+        }
+    }
+
+    private int[] computeCaptureDimensions(int maxHeight) {
         DisplayMetrics metrics = new DisplayMetrics();
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         if (wm != null && wm.getDefaultDisplay() != null) {
@@ -338,7 +371,7 @@ public class ScreenCaptureService extends Service {
         }
 
         int screenW = Math.max(360, metrics.widthPixels);
-        int screenH = Math.max(640, metrics.heightPixels);
+        int screenH = Math.max(360, metrics.heightPixels);
         int density = Math.max(160, metrics.densityDpi);
 
         // Crisp & fast short-side scaling:
@@ -355,14 +388,17 @@ public class ScreenCaptureService extends Service {
             scale = (float) maxLongSide / (float) longSide;
         }
 
-        captureWidth = Math.max(320, ((int) (screenW * scale)) & ~1);
-        captureHeight = Math.max(320, ((int) (screenH * scale)) & ~1);
+        int w = Math.max(320, ((int) (screenW * scale)) & ~1);
+        int h = Math.max(320, ((int) (screenH * scale)) & ~1);
+        return new int[] { w, h, density };
+    }
 
-        imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 3);
-        imageReader.setOnImageAvailableListener(reader -> {
+    private ImageReader createConfiguredImageReader(int width, int height) {
+        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+        reader.setOnImageAvailableListener(r -> {
             Image image = null;
             try {
-                image = reader.acquireLatestImage();
+                image = r.acquireLatestImage();
                 if (image == null) return;
 
                 long now = System.currentTimeMillis();
@@ -372,30 +408,32 @@ public class ScreenCaptureService extends Service {
                 }
                 lastFrameTimeMs = now;
 
+                int imgW = image.getWidth();
+                int imgH = image.getHeight();
                 Image.Plane[] planes = image.getPlanes();
                 if (planes == null || planes.length == 0) return;
                 ByteBuffer buffer = planes[0].getBuffer();
                 int pixelStride = planes[0].getPixelStride();
                 int rowStride = planes[0].getRowStride();
-                int rowPadding = rowStride - pixelStride * captureWidth;
+                int rowPadding = rowStride - pixelStride * imgW;
 
-                int bitmapWidth = captureWidth + rowPadding / pixelStride;
+                int bitmapWidth = imgW + rowPadding / pixelStride;
                 if (reusableRawBitmap == null
                         || reusableRawWidth != bitmapWidth
-                        || reusableRawHeight != captureHeight) {
+                        || reusableRawHeight != imgH) {
                     if (reusableRawBitmap != null) {
                         reusableRawBitmap.recycle();
                     }
-                    reusableRawBitmap = Bitmap.createBitmap(bitmapWidth, captureHeight, Bitmap.Config.ARGB_8888);
+                    reusableRawBitmap = Bitmap.createBitmap(bitmapWidth, imgH, Bitmap.Config.ARGB_8888);
                     reusableRawWidth = bitmapWidth;
-                    reusableRawHeight = captureHeight;
+                    reusableRawHeight = imgH;
                 }
                 reusableRawBitmap.copyPixelsFromBuffer(buffer);
 
                 Bitmap toCompress = reusableRawBitmap;
                 boolean recycleCropped = false;
-                if (bitmapWidth != captureWidth) {
-                    toCompress = Bitmap.createBitmap(reusableRawBitmap, 0, 0, captureWidth, captureHeight);
+                if (bitmapWidth != imgW) {
+                    toCompress = Bitmap.createBitmap(reusableRawBitmap, 0, 0, imgW, imgH);
                     recycleCropped = true;
                 }
 
@@ -419,24 +457,63 @@ public class ScreenCaptureService extends Service {
                 }
             }
         }, captureHandler);
+        return reader;
+    }
 
-        virtualDisplay = mediaProjection.createVirtualDisplay(
-                "DissiewScreen",
-                captureWidth,
-                captureHeight,
-                density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader.getSurface(),
-                null,
-                captureHandler
-        );
+    private void registerRotationListener() {
+        unregisterRotationListener();
+        displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null || captureHandler == null) return;
 
-        startInternalAudioCapture();
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override
+            public void onDisplayAdded(int displayId) {}
 
-        StatusListener listener = statusListener;
-        if (listener != null) {
-            listener.onStarted(activeStreamPort, captureWidth, captureHeight);
+            @Override
+            public void onDisplayRemoved(int displayId) {}
+
+            @Override
+            public void onDisplayChanged(int displayId) {
+                if (virtualDisplay == null || captureHandler == null) return;
+                try {
+                    int[] dims = computeCaptureDimensions(activeMaxHeight);
+                    int newW = dims[0];
+                    int newH = dims[1];
+                    int newDensity = dims[2];
+                    if (newW == captureWidth && newH == captureHeight) return;
+
+                    captureWidth = newW;
+                    captureHeight = newH;
+                    activeDensity = newDensity;
+
+                    ImageReader oldReader = imageReader;
+                    ImageReader nextReader = createConfiguredImageReader(captureWidth, captureHeight);
+                    imageReader = nextReader;
+                    virtualDisplay.resize(captureWidth, captureHeight, activeDensity);
+                    virtualDisplay.setSurface(nextReader.getSurface());
+
+                    if (oldReader != null) {
+                        oldReader.setOnImageAvailableListener(null, null);
+                        oldReader.close();
+                    }
+                } catch (Throwable ignored) {
+                    // ignore transient rotation errors
+                }
+            }
+        };
+        displayManager.registerDisplayListener(displayListener, captureHandler);
+    }
+
+    private void unregisterRotationListener() {
+        if (displayManager != null && displayListener != null) {
+            try {
+                displayManager.unregisterDisplayListener(displayListener);
+            } catch (Throwable ignored) {
+                // ignore
+            }
         }
+        displayListener = null;
+        displayManager = null;
     }
 
     private void startInternalAudioCapture() {
@@ -578,6 +655,7 @@ public class ScreenCaptureService extends Service {
     }
 
     private void cleanupProjectionOnly() {
+        unregisterRotationListener();
         stopInternalAudioCapture();
         if (virtualDisplay != null) {
             virtualDisplay.release();
