@@ -88,6 +88,7 @@ export function RoomView({
       name: profile.name,
       avatarEmoji: profile.avatarEmoji,
       avatarColor: profile.avatarColor,
+      avatarImage: profile.avatarImage,
       micMuted: initialMuted,
       isSharingScreen: false,
       streamQuality: 'smooth',
@@ -167,6 +168,7 @@ export function RoomView({
         hostName: host?.name || profile.name,
         hostEmoji: host?.avatarEmoji || profile.avatarEmoji,
         hostColor: host?.avatarColor || profile.avatarColor,
+        hostAvatarImage: host?.avatarImage || profile.avatarImage,
         peerCount: Math.max(1, peers.length),
         maxPeers: MAX_ROOM_PEERS,
         hasScreenShare: peers.some((p) => p.isSharingScreen) || isSharingScreen,
@@ -186,6 +188,7 @@ export function RoomView({
     profile.name,
     profile.avatarEmoji,
     profile.avatarColor,
+    profile.avatarImage,
   ])
 
   // Sync ?room=CODE URL while in room
@@ -265,6 +268,7 @@ export function RoomView({
       name: profile.name,
       avatarEmoji: profile.avatarEmoji,
       avatarColor: profile.avatarColor,
+      avatarImage: profile.avatarImage,
       micMuted: initialMuted,
       isSharingScreen: false,
       streamQuality: 'smooth',
@@ -395,6 +399,7 @@ export function RoomView({
         name: profile.name,
         avatarEmoji: profile.avatarEmoji,
         avatarColor: profile.avatarColor,
+        avatarImage: profile.avatarImage,
         micMuted,
         isSharingScreen: true,
         streamQuality,
@@ -413,6 +418,7 @@ export function RoomView({
     profile.name,
     profile.avatarEmoji,
     profile.avatarColor,
+    profile.avatarImage,
     micMuted,
     streamQuality,
   ])
@@ -628,6 +634,7 @@ export function RoomView({
       senderName: profile.name,
       senderEmoji: profile.avatarEmoji,
       senderColor: profile.avatarColor,
+      senderAvatarImage: profile.avatarImage,
       text,
     })
   }

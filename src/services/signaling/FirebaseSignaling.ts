@@ -240,6 +240,7 @@ export class FirebaseSignaling implements SignalingAdapter {
             senderName: raw.senderName || 'Guest',
             senderEmoji: raw.senderEmoji || '🎧',
             senderColor: raw.senderColor || '#FF6B1A',
+            senderAvatarImage: raw.senderAvatarImage,
             text: raw.text,
             ts: typeof raw.ts === 'number' ? raw.ts : Date.now(),
           }

@@ -313,13 +313,17 @@ export function loadUserProfile(): UserProfile {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserProfile>
-      if (parsed.name || parsed.avatarEmoji || parsed.avatarColor) {
+      if (parsed.name || parsed.avatarEmoji || parsed.avatarColor || parsed.avatarImage) {
         return {
           name: typeof parsed.name === 'string' ? parsed.name : '',
           avatarEmoji:
             typeof parsed.avatarEmoji === 'string' ? parsed.avatarEmoji : AVATAR_EMOJIS[0],
           avatarColor:
             typeof parsed.avatarColor === 'string' ? parsed.avatarColor : AVATAR_COLORS[0],
+          avatarImage:
+            typeof parsed.avatarImage === 'string' && parsed.avatarImage.startsWith('data:image/')
+              ? parsed.avatarImage
+              : undefined,
         }
       }
     }

@@ -24,6 +24,7 @@ export interface UserProfile {
   name: string
   avatarEmoji: string
   avatarColor: string
+  avatarImage?: string
 }
 
 export type StreamQuality = 'saver' | 'smooth' | 'hd' | 'hd60'
@@ -87,6 +88,7 @@ export interface PeerInfo {
   name: string
   avatarEmoji: string
   avatarColor: string
+  avatarImage?: string
   micMuted: boolean
   isSharingScreen: boolean
   streamQuality: StreamQuality
@@ -99,6 +101,7 @@ export interface PublicRoomListing {
   hostName: string
   hostEmoji: string
   hostColor: string
+  hostAvatarImage?: string
   peerCount: number
   maxPeers: number
   hasScreenShare: boolean
@@ -111,6 +114,7 @@ export interface ChatMessage {
   senderName: string
   senderEmoji: string
   senderColor: string
+  senderAvatarImage?: string
   text: string
   ts: number
 }

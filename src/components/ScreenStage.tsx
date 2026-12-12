@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { QUALITY_PRESETS, type AudioLevelInfo, type PeerInfo, type StreamQuality } from '../types'
+import { AvatarBadge } from './AvatarBadge'
 import type { EnvironmentCapabilities } from '../utils/environment'
 
 export interface ScreenStreamEntry {
@@ -353,7 +354,14 @@ export function ScreenStage({
                 }`}
               >
                 <span className="h-2 w-2 rounded-full bg-[#FF6B1A]" />
-                <span>{entry.peer.avatarEmoji}</span>
+                <AvatarBadge
+                  name={entry.peer.name}
+                  emoji={entry.peer.avatarEmoji}
+                  color={entry.peer.avatarColor}
+                  image={entry.peer.avatarImage}
+                  className="h-5 w-5 rounded-md"
+                  emojiClassName="text-xs"
+                />
                 <span className="max-w-28 truncate">
                   {entry.peer.name}
                   {entry.isLocal ? ' (คุณ)' : ''}
@@ -399,7 +407,14 @@ export function ScreenStage({
           {/* Top-left sharer badge */}
           <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded-full border border-white/10 bg-black/65 px-3 py-1.5 text-xs backdrop-blur-md">
             <span className="h-2 w-2 animate-pulse rounded-full bg-[#FF6B1A]" />
-            <span>{activeEntry.peer.avatarEmoji}</span>
+            <AvatarBadge
+              name={activeEntry.peer.name}
+              emoji={activeEntry.peer.avatarEmoji}
+              color={activeEntry.peer.avatarColor}
+              image={activeEntry.peer.avatarImage}
+              className="h-5 w-5 rounded-md"
+              emojiClassName="text-xs"
+            />
             <span className="max-w-36 truncate font-semibold text-white">
               {activeEntry.peer.name}
               {activeEntry.isLocal ? ' (หน้าจอของคุณ)' : ''}
@@ -531,16 +546,18 @@ export function ScreenStage({
               const speaking = !p.micMuted && Boolean(info?.speaking)
               return (
                 <div key={p.id} className="flex flex-col items-center gap-2">
-                  <div
-                    className={`flex h-16 w-16 items-center justify-center rounded-2xl text-3xl transition sm:h-20 sm:w-20 sm:text-4xl ${
+                  <AvatarBadge
+                    name={p.name}
+                    emoji={p.avatarEmoji}
+                    color={p.avatarColor}
+                    image={p.avatarImage}
+                    className={`h-16 w-16 rounded-2xl transition sm:h-20 sm:w-20 ${
                       speaking
                         ? 'speaking-pulse ring-2 ring-[#FF6B1A] scale-105'
                         : 'ring-1 ring-white/12'
                     }`}
-                    style={{ backgroundColor: `${p.avatarColor}24` }}
-                  >
-                    {p.avatarEmoji}
-                  </div>
+                    emojiClassName="text-3xl sm:text-4xl"
+                  />
                   <span className="max-w-28 truncate text-xs font-medium text-[#D1D5DB]">
                     {p.name}
                     {p.id === localPeerId ? ' (คุณ)' : ''}

@@ -1,5 +1,6 @@
 import { Mic, MicOff, MonitorUp } from 'lucide-react'
 import type { AudioLevelInfo, PeerInfo } from '../types'
+import { AvatarBadge } from './AvatarBadge'
 
 interface ParticipantStripProps {
   peers: PeerInfo[]
@@ -37,16 +38,16 @@ export function ParticipantStrip({
             >
               {/* Avatar with speaking ring */}
               <div className="relative">
-                <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl text-lg transition ${
+                <AvatarBadge
+                  name={peer.name}
+                  emoji={peer.avatarEmoji}
+                  color={peer.avatarColor}
+                  image={peer.avatarImage}
+                  className={`h-9 w-9 rounded-xl transition ${
                     isSpeaking ? 'speaking-pulse ring-2 ring-[#FF6B1A]' : 'ring-1 ring-white/10'
                   }`}
-                  style={{ backgroundColor: `${peer.avatarColor}28` }}
-                >
-                  <span role="img" aria-label={peer.name}>
-                    {peer.avatarEmoji}
-                  </span>
-                </div>
+                  emojiClassName="text-lg"
+                />
                 <span
                   className={`absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-[#090A0D] ${
                     peer.micMuted

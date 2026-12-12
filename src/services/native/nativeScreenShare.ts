@@ -48,8 +48,8 @@ class DissiewPcmRingProcessor extends AudioWorkletProcessor {
     this.writeIdx = 0;
     this.available = 0;
     this.primed = false;
-    this.primeThreshold = 2880; // ~60ms pre-buffer
-    this.maxLatency = 11520;    // ~240ms max buffer
+    this.primeThreshold = 4800; // ~100ms pre-buffer absorbs mobile CPU spikes
+    this.maxLatency = 14400;    // ~300ms max buffer before smooth catch-up
     this.lastL = 0;
     this.lastR = 0;
 

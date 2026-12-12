@@ -614,8 +614,15 @@ export class WebRTCManager {
     }
 
     pc.ontrack = (event) => {
-      const { track } = event
+      const { track, receiver } = event
       if (track.kind === 'video') {
+        if (receiver && 'playoutDelayHint' in receiver) {
+          try {
+            ;(receiver as RTCRtpReceiver & { playoutDelayHint?: number }).playoutDelayHint = 0.08
+          } catch {
+            // ignore unsupported playoutDelayHint
+          }
+        }
         // Isolate video track into a video-only MediaStream so audio never blocks mobile video autoplay
         const videoOnlyStream = new MediaStream([track])
         state.remoteVideoStream = videoOnlyStream

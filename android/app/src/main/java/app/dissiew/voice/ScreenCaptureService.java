@@ -259,7 +259,7 @@ public class ScreenCaptureService extends Service {
         out.write(headers.getBytes(StandardCharsets.US_ASCII));
         out.flush();
 
-        LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(16);
+        LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(32);
         audioClientQueues.add(queue);
         try {
             while (serverRunning) {
@@ -313,7 +313,10 @@ public class ScreenCaptureService extends Service {
             return;
         }
 
-        captureThread = new HandlerThread("DissiewScreenCapture");
+        captureThread = new HandlerThread(
+                "DissiewScreenCapture",
+                android.os.Process.THREAD_PRIORITY_DISPLAY
+        );
         captureThread.start();
         captureHandler = new Handler(captureThread.getLooper());
 

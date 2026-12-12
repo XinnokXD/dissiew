@@ -1,6 +1,7 @@
 import { Send, Smile, X } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ChatMessage } from '../types'
+import { AvatarBadge } from './AvatarBadge'
 
 interface ChatDrawerProps {
   isOpen: boolean
@@ -113,12 +114,14 @@ export function ChatDrawer({
                   key={msg.id}
                   className={`flex items-start gap-2.5 ${isMine ? 'flex-row-reverse' : ''}`}
                 >
-                  <div
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm"
-                    style={{ backgroundColor: `${msg.senderColor}28` }}
-                  >
-                    {msg.senderEmoji}
-                  </div>
+                  <AvatarBadge
+                    name={msg.senderName}
+                    emoji={msg.senderEmoji}
+                    color={msg.senderColor}
+                    image={msg.senderAvatarImage}
+                    className="h-8 w-8 rounded-xl"
+                    emojiClassName="text-sm"
+                  />
                   <div className={`max-w-[78%] space-y-1 ${isMine ? 'items-end text-right' : ''}`}>
                     <div
                       className={`flex items-center gap-2 text-[11px] ${

@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Camera,
   Check,
   Copy,
   Database,
@@ -15,9 +16,10 @@ import {
   RefreshCw,
   Settings,
   Sparkles,
+  Trash2,
   Users,
 } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { EnterRoomOptions } from '../App'
 import { subscribePublicRooms } from '../services/directory/RoomDirectoryService'
 import {
@@ -27,6 +29,7 @@ import {
   type PublicRoomListing,
   type UserProfile,
 } from '../types'
+import { compressAvatarFile } from '../utils/avatarImage'
 import type { EnvironmentCapabilities } from '../utils/environment'
 import {
   buildInviteUrl,
@@ -34,6 +37,7 @@ import {
   generateRoomCode,
   normalizeRoomCode,
 } from '../utils/roomCode'
+import { AvatarBadge } from './AvatarBadge'
 import { EnvAlerts } from './EnvAlerts'
 
 interface LobbyViewProps {
@@ -67,6 +71,29 @@ export function LobbyView({
 
   const [publicRooms, setPublicRooms] = useState<PublicRoomListing[]>([])
   const [loadingRooms, setLoadingRooms] = useState(true)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setUploadingAvatar(true)
+    try {
+      const dataUrl = await compressAvatarFile(file)
+      onUpdateProfile({ ...profile, avatarImage: dataUrl })
+      onNotify('อัปเดตรูปโปรไฟล์แล้ว', 'รูปจะแสดงให้เพื่อนในห้องเห็นทันที', 'success')
+    } catch (err) {
+      onNotify(
+        'อัปโหลดรูปไม่สำเร็จ',
+        err instanceof Error ? err.message : 'กรุณาลองเลือกไฟล์รูปอื่น',
+        'warning',
+      )
+    } finally {
+      setUploadingAvatar(false)
+    }
+  }
 
   useEffect(() => {
     const unsubscribe = subscribePublicRooms(
@@ -234,17 +261,61 @@ export function LobbyView({
         {/* Identity / Avatar Card */}
         <section className="rounded-3xl border border-white/8 bg-[#111318] p-4 shadow-xl sm:p-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-            {/* Avatar preview */}
+            {/* Avatar preview + photo upload */}
             <div className="flex items-center gap-4 sm:flex-col sm:items-center">
-              <div
-                className="flex h-20 w-20 shrink-0 items-center justify-center rounded-3xl border border-white/15 text-4xl shadow-inner transition"
-                style={{ backgroundColor: `${profile.avatarColor}2E` }}
-              >
-                {profile.avatarEmoji}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="group relative block rounded-3xl border border-white/15 shadow-inner transition hover:border-[#FF6B1A]/70 focus:outline-none"
+                  title="แตะเพื่ออัปโหลดรูปโปรไฟล์"
+                  aria-label="อัปโหลดรูปโปรไฟล์"
+                >
+                  <AvatarBadge
+                    name={profile.name || 'โปรไฟล์ของคุณ'}
+                    emoji={profile.avatarEmoji}
+                    color={profile.avatarColor}
+                    image={profile.avatarImage}
+                    className="h-20 w-20 rounded-3xl"
+                    emojiClassName="text-4xl"
+                  />
+                  <span className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-xl border border-[#090A0D] bg-[#FF6B1A] text-black shadow-md transition group-hover:scale-105 group-hover:bg-[#FF9F1C]">
+                    <Camera className="h-3.5 w-3.5" />
+                  </span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFileChange}
+                  className="hidden"
+                />
               </div>
-              <div className="sm:text-center">
+
+              <div className="space-y-1.5 sm:text-center">
                 <p className="text-xs font-semibold text-[#D1D5DB]">โปรไฟล์ของคุณ</p>
-                <p className="text-[11px] text-[#6B7280]">แสดงให้เพื่อนในห้องเห็น</p>
+                <div className="flex flex-wrap items-center gap-1.5 sm:justify-center">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#161920] px-2.5 py-1 text-[11px] font-medium text-[#F5F7FA] transition hover:border-[#FF6B1A]/60 hover:text-[#FF9F1C] disabled:opacity-50"
+                  >
+                    <Camera className="h-3 w-3" />
+                    <span>{uploadingAvatar ? 'กำลังย่อรูป...' : profile.avatarImage ? 'เปลี่ยนรูป' : 'อัปโหลดรูป'}</span>
+                  </button>
+                  {profile.avatarImage && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateProfile({ ...profile, avatarImage: undefined })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 transition hover:bg-rose-500/20"
+                      title="ลบรูปและกลับไปใช้อิโมจิ"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>ลบรูป</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -399,12 +470,14 @@ export function LobbyView({
                       className="flex items-center justify-between gap-3 rounded-2xl border border-white/8 bg-[#161920] p-3 transition hover:border-[#FF6B1A]/45"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <div
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/10 text-xl"
-                          style={{ backgroundColor: `${room.hostColor}26` }}
-                        >
-                          {room.hostEmoji}
-                        </div>
+                        <AvatarBadge
+                          name={room.hostName}
+                          emoji={room.hostEmoji}
+                          color={room.hostColor}
+                          image={room.hostAvatarImage}
+                          className="h-11 w-11 rounded-2xl border border-white/10"
+                          emojiClassName="text-xl"
+                        />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-bold text-white">{room.roomName}</p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#9CA3AF]">
