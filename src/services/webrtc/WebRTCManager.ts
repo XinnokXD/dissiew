@@ -227,7 +227,8 @@ export class WebRTCManager {
         }
 
         if (desc.type === 'offer') {
-          await state.pc.setLocalDescription()
+          const answer = await state.pc.createAnswer()
+          await state.pc.setLocalDescription(answer)
           if (state.pc.localDescription) {
             await this.signaling.sendSignal(signal.from, {
               from: this.localPeerId,
@@ -503,7 +504,9 @@ export class WebRTCManager {
       if (this.destroyed || pc.signalingState === 'closed') return
       try {
         state.makingOffer = true
-        await pc.setLocalDescription()
+        const offer = await pc.createOffer()
+        if (this.destroyed) return
+        await pc.setLocalDescription(offer)
         if (pc.localDescription) {
           await this.signaling.sendSignal(remotePeerId, {
             from: this.localPeerId,
@@ -567,12 +570,13 @@ export class WebRTCManager {
     }
 
     pc.ontrack = (event) => {
-      const { track, streams } = event
+      const { track } = event
       if (track.kind === 'video') {
-        const stream = streams[0] ?? new MediaStream([track])
-        state.remoteVideoStream = stream
+        // Isolate video track into a video-only MediaStream so audio never blocks mobile video autoplay
+        const videoOnlyStream = new MediaStream([track])
+        state.remoteVideoStream = videoOnlyStream
         track.onended = () => {
-          if (state.remoteVideoStream?.id === stream.id) {
+          if (state.remoteVideoStream?.id === videoOnlyStream.id) {
             state.remoteVideoStream = null
             this.emitRemoteStreams()
           }
