@@ -143,7 +143,9 @@ interface PeerConnectionState {
   screenVideoSender: RTCRtpSender | null
   screenAudioSender: RTCRtpSender | null
   remoteVideoStream: MediaStream | null
+  remoteVideoSourceStreamId: string | null
   remoteAudioStream: MediaStream
+  remoteScreenAudioStream: MediaStream
   disconnectTimer: ReturnType<typeof setTimeout> | null
   iceRestartAttempts: number
   prevStats: PrevStatsSnapshot | null
@@ -152,7 +154,8 @@ interface PeerConnectionState {
 export interface WebRTCManagerCallbacks {
   onRemoteStreamsChange: (
     screenStreams: Map<string, MediaStream>,
-    audioStreams: Map<string, MediaStream>,
+    voiceAudioStreams: Map<string, MediaStream>,
+    screenAudioStreams: Map<string, MediaStream>,
   ) => void
   onDiagnosticsChange: (diagnostics: RoomDiagnostics) => void
   onScreenShareEndedLocally: () => void
@@ -361,10 +364,10 @@ export class WebRTCManager {
     this.localScreenVideoTrack = videoTrack
     this.localScreenAudioTrack = audioTrack
 
-    // Prefer crisp text/UI detail for screen shares where supported
+    // Use 'motion' so Chromium WebRTC runs full 30-60fps game/video encoding instead of 3fps slideshow mode
     if ('contentHint' in videoTrack) {
       try {
-        videoTrack.contentHint = 'detail'
+        videoTrack.contentHint = 'motion'
       } catch {
         // ignore unsupported contentHint
       }
@@ -510,7 +513,9 @@ export class WebRTCManager {
       screenVideoSender: null,
       screenAudioSender: null,
       remoteVideoStream: null,
+      remoteVideoSourceStreamId: null,
       remoteAudioStream: new MediaStream(),
+      remoteScreenAudioStream: new MediaStream(),
       disconnectTimer: null,
       iceRestartAttempts: 0,
       prevStats: null,
@@ -616,21 +621,33 @@ export class WebRTCManager {
     }
 
     pc.ontrack = (event) => {
-      const { track, receiver } = event
+      const { track, streams } = event
       if (track.kind === 'video') {
-        if (receiver && 'playoutDelayHint' in receiver) {
-          try {
-            ;(receiver as RTCRtpReceiver & { playoutDelayHint?: number }).playoutDelayHint = 0.08
-          } catch {
-            // ignore unsupported playoutDelayHint
-          }
-        }
+        const sourceStreamId = streams[0]?.id ?? null
+        state.remoteVideoSourceStreamId = sourceStreamId
         // Isolate video track into a video-only MediaStream so audio never blocks mobile video autoplay
         const videoOnlyStream = new MediaStream([track])
         state.remoteVideoStream = videoOnlyStream
+
+        // If any audio track from this same MediaStream arrived earlier, reclassify it as screen audio
+        if (sourceStreamId) {
+          const streamAudioIds = new Set(
+            streams.flatMap((s) => s.getAudioTracks().map((t) => t.id)),
+          )
+          for (const existingAudio of state.remoteAudioStream.getAudioTracks()) {
+            if (streamAudioIds.has(existingAudio.id)) {
+              state.remoteAudioStream.removeTrack(existingAudio)
+              if (!state.remoteScreenAudioStream.getAudioTracks().some((t) => t.id === existingAudio.id)) {
+                state.remoteScreenAudioStream.addTrack(existingAudio)
+              }
+            }
+          }
+        }
+
         track.onended = () => {
           if (state.remoteVideoStream?.id === videoOnlyStream.id) {
             state.remoteVideoStream = null
+            state.remoteVideoSourceStreamId = null
             this.emitRemoteStreams()
           }
         }
@@ -639,12 +656,21 @@ export class WebRTCManager {
         }
         this.emitRemoteStreams()
       } else if (track.kind === 'audio') {
-        const existingIds = new Set(state.remoteAudioStream.getAudioTracks().map((t) => t.id))
-        if (!existingIds.has(track.id)) {
-          state.remoteAudioStream.addTrack(track)
+        const isScreenAudio = streams.some(
+          (s) =>
+            s.getVideoTracks().length > 0 ||
+            (state.remoteVideoSourceStreamId !== null && s.id === state.remoteVideoSourceStreamId),
+        )
+        const targetStream = isScreenAudio
+          ? state.remoteScreenAudioStream
+          : state.remoteAudioStream
+
+        if (!targetStream.getAudioTracks().some((t) => t.id === track.id)) {
+          targetStream.addTrack(track)
         }
         track.onended = () => {
           state.remoteAudioStream.removeTrack(track)
+          state.remoteScreenAudioStream.removeTrack(track)
           this.emitRemoteStreams()
         }
         this.emitRemoteStreams()
@@ -715,7 +741,8 @@ export class WebRTCManager {
 
   private emitRemoteStreams(): void {
     const screenStreams = new Map<string, MediaStream>()
-    const audioStreams = new Map<string, MediaStream>()
+    const voiceAudioStreams = new Map<string, MediaStream>()
+    const screenAudioStreams = new Map<string, MediaStream>()
 
     for (const [peerId, state] of this.connections.entries()) {
       const meta = this.peersMeta.get(peerId)
@@ -725,15 +752,22 @@ export class WebRTCManager {
         screenStreams.set(peerId, state.remoteVideoStream)
       }
 
-      const liveAudioTracks = state.remoteAudioStream
+      const liveVoiceTracks = state.remoteAudioStream
         .getAudioTracks()
         .filter((t) => t.readyState === 'live')
-      if (liveAudioTracks.length > 0) {
-        audioStreams.set(peerId, new MediaStream(liveAudioTracks))
+      if (liveVoiceTracks.length > 0) {
+        voiceAudioStreams.set(peerId, new MediaStream(liveVoiceTracks))
+      }
+
+      const liveScreenAudioTracks = state.remoteScreenAudioStream
+        .getAudioTracks()
+        .filter((t) => t.readyState === 'live')
+      if (liveScreenAudioTracks.length > 0) {
+        screenAudioStreams.set(peerId, new MediaStream(liveScreenAudioTracks))
       }
     }
 
-    this.callbacks.onRemoteStreamsChange(screenStreams, audioStreams)
+    this.callbacks.onRemoteStreamsChange(screenStreams, voiceAudioStreams, screenAudioStreams)
   }
 
   private async applyQualityToAllSenders(): Promise<void> {
@@ -820,8 +854,7 @@ export class WebRTCManager {
         params.encodings = [{}]
       }
 
-      params.degradationPreference =
-        this.currentQuality === 'hd60' ? 'balanced' : 'maintain-resolution'
+      params.degradationPreference = 'maintain-framerate'
       params.encodings[0].maxBitrate = targetBitrate
       params.encodings[0].maxFramerate = preset.maxFramerate
       params.encodings[0].scaleResolutionDownBy = scaleDown

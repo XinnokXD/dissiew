@@ -59,7 +59,7 @@ export const QUALITY_PRESETS: Record<StreamQuality, QualityPresetMeta> = {
     resolutionLabel: '720p @ 30fps',
     targetHeight: 720,
     maxFramerate: 30,
-    maxBitrateBps: 1_500_000,
+    maxBitrateBps: 2_500_000,
   },
   hd: {
     id: 'hd',
@@ -69,7 +69,7 @@ export const QUALITY_PRESETS: Record<StreamQuality, QualityPresetMeta> = {
     resolutionLabel: '1080p @ 30fps',
     targetHeight: 1080,
     maxFramerate: 30,
-    maxBitrateBps: 3_500_000,
+    maxBitrateBps: 4_500_000,
   },
   hd60: {
     id: 'hd60',
@@ -79,7 +79,7 @@ export const QUALITY_PRESETS: Record<StreamQuality, QualityPresetMeta> = {
     resolutionLabel: '1080p @ 60fps',
     targetHeight: 1080,
     maxFramerate: 60,
-    maxBitrateBps: 5_500_000,
+    maxBitrateBps: 7_000_000,
   },
 }
 

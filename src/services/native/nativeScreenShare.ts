@@ -12,6 +12,10 @@ interface NativeScreenSharePlugin {
   start(options: { maxHeight: number; fps: number; jpegQuality: number }): Promise<NativeStartResult>
   stop(): Promise<void>
   setQuality(options: { maxHeight: number; fps: number; jpegQuality: number }): Promise<void>
+  setPipEligible(options: { enabled: boolean }): Promise<void>
+  enterPip(): Promise<{ entered: boolean }>
+  startVoiceCallService(options: { roomCode: string }): Promise<void>
+  stopVoiceCallService(): Promise<void>
   addListener(
     eventName: 'stopped',
     listenerFunc: () => void,
@@ -22,6 +26,31 @@ const NativeScreenShare = registerPlugin<NativeScreenSharePlugin>('NativeScreenS
 
 export function isNativeScreenShareAvailable(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('NativeScreenShare')
+}
+
+export async function setNativePipEligible(enabled: boolean): Promise<void> {
+  if (!isNativeScreenShareAvailable()) return
+  await NativeScreenShare.setPipEligible({ enabled }).catch(() => undefined)
+}
+
+export async function enterNativePip(): Promise<boolean> {
+  if (!isNativeScreenShareAvailable()) return false
+  try {
+    const res = await NativeScreenShare.enterPip()
+    return Boolean(res?.entered)
+  } catch {
+    return false
+  }
+}
+
+export async function startNativeVoiceCallService(roomCode: string): Promise<void> {
+  if (!isNativeScreenShareAvailable()) return
+  await NativeScreenShare.startVoiceCallService({ roomCode }).catch(() => undefined)
+}
+
+export async function stopNativeVoiceCallService(): Promise<void> {
+  if (!isNativeScreenShareAvailable()) return
+  await NativeScreenShare.stopVoiceCallService().catch(() => undefined)
 }
 
 function qualityToNativeParams(quality: StreamQuality) {

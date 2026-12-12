@@ -1,10 +1,13 @@
 package app.dissiew.voice;
 
 import android.Manifest;
+import android.app.PictureInPictureParams;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Rational;
 import android.view.View;
 import android.webkit.WebSettings;
 
@@ -22,6 +25,11 @@ import java.util.List;
 
 public class MainActivity extends BridgeActivity {
     private static final int PERMISSION_REQ_CODE = 1001;
+    private static volatile boolean pipEligible = false;
+
+    public static void setPipEligible(boolean eligible) {
+        pipEligible = eligible;
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -33,6 +41,39 @@ public class MainActivity extends BridgeActivity {
         }
         applySafeSystemBarInsets();
         requestMediaPermissionsIfNeeded();
+    }
+
+    public boolean enterLivePipMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9));
+            return enterPictureInPictureMode(builder.build());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (pipEligible && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterLivePipMode();
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            final String js = "window.dispatchEvent(new CustomEvent('dissiew-pip',{detail:{active:"
+                    + isInPictureInPictureMode + "}}));";
+            getBridge().getWebView().post(() ->
+                    getBridge().getWebView().evaluateJavascript(js, null)
+            );
+        }
     }
 
     private void applySafeSystemBarInsets() {
@@ -48,6 +89,10 @@ public class MainActivity extends BridgeActivity {
         if (content != null) {
             content.setBackgroundColor(Color.parseColor("#090A0D"));
             ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
+                    v.setPadding(0, 0, 0, 0);
+                    return windowInsets;
+                }
                 Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
                 boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, imeVisible ? 0 : bars.bottom);

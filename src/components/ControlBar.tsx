@@ -24,6 +24,7 @@ interface ControlBarProps {
   isSharingCamera: boolean
   streamQuality: StreamQuality
   volume: number
+  streamVolume: number
   deafened: boolean
   sinkId: string
   unreadChatCount: number
@@ -33,6 +34,7 @@ interface ControlBarProps {
   onToggleCameraShare: () => void
   onChangeQuality: (quality: StreamQuality) => void
   onChangeVolume: (vol: number) => void
+  onChangeStreamVolume: (vol: number) => void
   onToggleDeafen: () => void
   onChangeSinkId: (sinkId: string) => void
   onOpenChat: () => void
@@ -45,6 +47,7 @@ export function ControlBar({
   isSharingCamera,
   streamQuality,
   volume,
+  streamVolume,
   deafened,
   sinkId,
   unreadChatCount,
@@ -54,6 +57,7 @@ export function ControlBar({
   onToggleCameraShare,
   onChangeQuality,
   onChangeVolume,
+  onChangeStreamVolume,
   onToggleDeafen,
   onChangeSinkId,
   onOpenChat,
@@ -159,22 +163,42 @@ export function ControlBar({
             </button>
           </div>
 
-          <div className="mt-3 space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
-              <span>ระดับเสียงในห้อง</span>
-              <span className="font-mono text-[#F5F7FA]">
-                {deafened ? '0%' : `${Math.round(volume * 100)}%`}
-              </span>
+          <div className="mt-3 space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
+                <span>เสียงเพื่อนคุย (ไมค์)</span>
+                <span className="font-mono text-[#F5F7FA]">
+                  {deafened ? '0%' : `${Math.round(volume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={deafened ? 0 : Math.round(volume * 100)}
+                onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
+                className="h-2 w-full cursor-pointer accent-[#FF6B1A]"
+                aria-label="ระดับเสียงเพื่อนคุย"
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={deafened ? 0 : Math.round(volume * 100)}
-              onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
-              className="h-2 w-full cursor-pointer accent-[#FF6B1A]"
-              aria-label="ระดับเสียงในห้อง"
-            />
+
+            <div className="space-y-1.5 border-t border-white/8 pt-2.5">
+              <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
+                <span>เสียงไลฟ์สด / แชร์จอ</span>
+                <span className="font-mono text-[#FF9F1C]">
+                  {deafened ? '0%' : `${Math.round(streamVolume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={deafened ? 0 : Math.round(streamVolume * 100)}
+                onChange={(e) => onChangeStreamVolume(Number(e.target.value) / 100)}
+                className="h-2 w-full cursor-pointer accent-[#FF9F1C]"
+                aria-label="ระดับเสียงไลฟ์สด"
+              />
+            </div>
           </div>
 
           {env.supportsSetSinkId && audioOutputs.length > 0 && (

@@ -7,8 +7,12 @@ import { LocalSignaling } from '../services/signaling/LocalSignaling'
 import { QuickRelaySignaling } from '../services/signaling/QuickRelaySignaling'
 import { MAX_ROOM_PEERS, type SignalingAdapter } from '../services/signaling/SignalingAdapter'
 import {
+  enterNativePip,
   isNativeScreenShareAvailable,
+  setNativePipEligible,
   startNativeScreenShareSession,
+  startNativeVoiceCallService,
+  stopNativeVoiceCallService,
   type NativeScreenSession,
 } from '../services/native/nativeScreenShare'
 import {
@@ -109,7 +113,12 @@ export function RoomView({
   const [remoteAudioStreams, setRemoteAudioStreams] = useState<Map<string, MediaStream>>(
     () => new Map(),
   )
+  const [remoteScreenAudioStreams, setRemoteScreenAudioStreams] = useState<Map<string, MediaStream>>(
+    () => new Map(),
+  )
   const [activeScreenPeerId, setActiveScreenPeerId] = useState<string | null>(null)
+  const [watchingLive, setWatchingLive] = useState(true)
+  const [isNativePip, setIsNativePip] = useState(false)
   const [audioLevels, setAudioLevels] = useState<Record<string, AudioLevelInfo>>({})
   const [diagnostics, setDiagnostics] = useState<RoomDiagnostics>(INITIAL_DIAGNOSTICS)
 
@@ -117,6 +126,7 @@ export function RoomView({
   const [chatOpen, setChatOpen] = useState(false)
   const [unreadChatCount, setUnreadChatCount] = useState(0)
   const [volume, setVolume] = useState(1)
+  const [streamVolume, setStreamVolume] = useState(1)
   const [deafened, setDeafened] = useState(false)
   const [sinkId, setSinkId] = useState('')
   const [copiedInvite, setCopiedInvite] = useState(false)
@@ -130,6 +140,21 @@ export function RoomView({
   const peersCountRef = useRef(1)
   const chatOpenRef = useRef(chatOpen)
   const seenMsgIdsRef = useRef<Set<string>>(new Set())
+
+  // Keep Android background voice call alive while in room + listen for native PiP mode changes
+  useEffect(() => {
+    void startNativeVoiceCallService(roomCode)
+    const onPipChange = (e: Event) => {
+      const active = Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active)
+      setIsNativePip(active)
+    }
+    window.addEventListener('dissiew-pip', onPipChange)
+    return () => {
+      window.removeEventListener('dissiew-pip', onPipChange)
+      void setNativePipEligible(false)
+      void stopNativeVoiceCallService()
+    }
+  }, [roomCode])
 
   useEffect(() => {
     peersCountRef.current = peers.length
@@ -223,10 +248,11 @@ export function RoomView({
         turnConfig: config.turn,
         initialQuality: 'smooth',
         callbacks: {
-          onRemoteStreamsChange: (screens, audios) => {
+          onRemoteStreamsChange: (screens, audios, screenAudios) => {
             if (cancelled) return
             setRemoteScreenStreams(new Map(screens))
             setRemoteAudioStreams(new Map(audios))
+            setRemoteScreenAudioStreams(new Map(screenAudios))
 
             // Sync VAD with active remote audio streams
             const activeIds = new Set(audios.keys())
@@ -423,8 +449,9 @@ export function RoomView({
     streamQuality,
   ])
 
-  // Keep activeScreenPeerId valid when streams arrive/leave
+  // Keep activeScreenPeerId valid when streams arrive/leave & sync Android PiP eligibility
   useEffect(() => {
+    void setNativePipEligible(watchingLive && screenStreams.length > 0)
     if (screenStreams.length === 0) {
       if (activeScreenPeerId !== null) setActiveScreenPeerId(null)
       return
@@ -434,7 +461,7 @@ export function RoomView({
       const preferred = screenStreams.find((s) => !s.isLocal) ?? screenStreams[0]
       setActiveScreenPeerId(preferred.peerId)
     }
-  }, [screenStreams, activeScreenPeerId])
+  }, [screenStreams, activeScreenPeerId, watchingLive])
 
   const handleToggleMic = async () => {
     await vadRef.current?.ensureResumed()
@@ -672,7 +699,8 @@ export function RoomView({
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#090A0D] text-[#F5F7FA]">
-      {/* Header */}
+      {/* Header (hidden in Android floating PiP mode) */}
+      {!isNativePip && (
       <header className="pt-safe relative z-30 flex shrink-0 items-center justify-between gap-2 border-b border-white/8 bg-[#111318]/90 px-3 py-2.5 backdrop-blur-md sm:px-4">
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <img
@@ -756,36 +784,54 @@ export function RoomView({
           </button>
         </div>
       </header>
+      )}
 
       {/* Compact inline environment alerts if relevant */}
-      {(!env.isSecureContext || env.isInAppBrowser) && (
+      {!isNativePip && (!env.isSecureContext || env.isInAppBrowser) && (
         <div className="shrink-0 px-3 pt-2 sm:px-4">
           <EnvAlerts env={env} compact />
         </div>
       )}
 
-      {joinError && (
+      {!isNativePip && joinError && (
         <div className="mx-3 mt-2 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs text-rose-200 sm:mx-4">
           {joinError}
         </div>
       )}
 
       {/* Horizontal scrollable participant strip */}
-      <div className="shrink-0">
-        <ParticipantStrip
-          peers={peers}
-          localPeerId={localPeerId}
-          audioLevels={audioLevels}
-          activeScreenPeerId={activeScreenPeerId}
-          onSelectScreenPeer={(peerId) => setActiveScreenPeerId(peerId)}
-        />
-      </div>
+      {!isNativePip && (
+        <div className="shrink-0">
+          <ParticipantStrip
+            peers={peers}
+            localPeerId={localPeerId}
+            audioLevels={audioLevels}
+            activeScreenPeerId={watchingLive ? activeScreenPeerId : null}
+            onSelectScreenPeer={(peerId) => {
+              setWatchingLive(true)
+              setActiveScreenPeerId(peerId)
+            }}
+          />
+        </div>
+      )}
 
       {/* Main Stage */}
       <ScreenStage
         streams={screenStreams}
         activePeerId={activeScreenPeerId}
-        onSelectPeer={(peerId) => setActiveScreenPeerId(peerId)}
+        watchingLive={watchingLive}
+        isNativePip={isNativePip}
+        streamVolume={streamVolume}
+        onSelectPeer={(peerId) => {
+          setWatchingLive(true)
+          setActiveScreenPeerId(peerId)
+        }}
+        onToggleWatchLive={(watch) => setWatchingLive(watch)}
+        onChangeStreamVolume={(v) => {
+          setStreamVolume(v)
+          if (v > 0 && deafened) setDeafened(false)
+        }}
+        onRequestNativePip={isNativeScreenShareAvailable() ? enterNativePip : undefined}
         peers={peers}
         localPeerId={localPeerId}
         audioLevels={audioLevels}
@@ -808,45 +854,58 @@ export function RoomView({
       {/* Hidden remote peer audio elements + autoplay recovery */}
       <RemoteAudioPool
         audioStreams={remoteAudioStreams}
+        screenAudioStreams={remoteScreenAudioStreams}
         volume={volume}
+        streamVolume={streamVolume}
+        watchingLive={watchingLive}
+        activeScreenPeerId={activeScreenPeerId}
         deafened={deafened}
         sinkId={sinkId}
         onResumeAudioContext={() => vadRef.current?.ensureResumed() ?? Promise.resolve()}
       />
 
       {/* Floating bottom thumb-friendly dock */}
-      <ControlBar
-        micMuted={micMuted}
-        isSharingScreen={localShareMode === 'screen'}
-        isSharingCamera={localShareMode === 'camera'}
-        streamQuality={streamQuality}
-        volume={volume}
-        deafened={deafened}
-        sinkId={sinkId}
-        unreadChatCount={unreadChatCount}
-        env={env}
-        onToggleMic={() => void handleToggleMic()}
-        onToggleScreenShare={() => void handleToggleScreenShare()}
-        onToggleCameraShare={() => void handleToggleCameraShare()}
-        onChangeQuality={(q) => void handleChangeQuality(q)}
-        onChangeVolume={(v) => {
-          setVolume(v)
-          if (v > 0 && deafened) setDeafened(false)
-        }}
-        onToggleDeafen={() => setDeafened((d) => !d)}
-        onChangeSinkId={setSinkId}
-        onOpenChat={() => setChatOpen(true)}
-        onLeaveRoom={() => void handleLeave()}
-      />
+      {!isNativePip && (
+        <ControlBar
+          micMuted={micMuted}
+          isSharingScreen={localShareMode === 'screen'}
+          isSharingCamera={localShareMode === 'camera'}
+          streamQuality={streamQuality}
+          volume={volume}
+          streamVolume={streamVolume}
+          deafened={deafened}
+          sinkId={sinkId}
+          unreadChatCount={unreadChatCount}
+          env={env}
+          onToggleMic={() => void handleToggleMic()}
+          onToggleScreenShare={() => void handleToggleScreenShare()}
+          onToggleCameraShare={() => void handleToggleCameraShare()}
+          onChangeQuality={(q) => void handleChangeQuality(q)}
+          onChangeVolume={(v) => {
+            setVolume(v)
+            if (v > 0 && deafened) setDeafened(false)
+          }}
+          onChangeStreamVolume={(v) => {
+            setStreamVolume(v)
+            if (v > 0 && deafened) setDeafened(false)
+          }}
+          onToggleDeafen={() => setDeafened((d) => !d)}
+          onChangeSinkId={setSinkId}
+          onOpenChat={() => setChatOpen(true)}
+          onLeaveRoom={() => void handleLeave()}
+        />
+      )}
 
       {/* Slide-over text chat */}
-      <ChatDrawer
-        isOpen={chatOpen}
-        messages={messages}
-        localPeerId={localPeerId}
-        onClose={() => setChatOpen(false)}
-        onSendMessage={handleSendChat}
-      />
+      {!isNativePip && (
+        <ChatDrawer
+          isOpen={chatOpen}
+          messages={messages}
+          localPeerId={localPeerId}
+          onClose={() => setChatOpen(false)}
+          onSendMessage={handleSendChat}
+        />
+      )}
     </div>
   )
 }

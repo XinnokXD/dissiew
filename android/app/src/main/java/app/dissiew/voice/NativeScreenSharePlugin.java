@@ -104,4 +104,50 @@ public class NativeScreenSharePlugin extends Plugin {
         getContext().stopService(stopIntent);
         call.resolve();
     }
+
+    @PluginMethod
+    public void setPipEligible(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        MainActivity.setPipEligible(enabled);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void enterPip(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity instanceof MainActivity) {
+            activity.runOnUiThread(() -> {
+                boolean entered = ((MainActivity) activity).enterLivePipMode();
+                JSObject ret = new JSObject();
+                ret.put("entered", entered);
+                call.resolve(ret);
+            });
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("entered", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void startVoiceCallService(PluginCall call) {
+        String roomCode = call.getString("roomCode", "Dissiew");
+        Intent intent = new Intent(getContext(), VoiceCallService.class);
+        intent.setAction(VoiceCallService.ACTION_START);
+        intent.putExtra(VoiceCallService.EXTRA_ROOM_CODE, roomCode);
+        try {
+            ContextCompat.startForegroundService(getContext(), intent);
+        } catch (Throwable ignored) {
+            // ignore if OS blocks foreground service start
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopVoiceCallService(PluginCall call) {
+        Intent intent = new Intent(getContext(), VoiceCallService.class);
+        intent.setAction(VoiceCallService.ACTION_STOP);
+        getContext().stopService(intent);
+        call.resolve();
+    }
 }

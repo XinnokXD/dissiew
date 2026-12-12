@@ -59,7 +59,11 @@ function RemoteTrackAudio({
 
 interface RemoteAudioPoolProps {
   audioStreams: Map<string, MediaStream>
+  screenAudioStreams: Map<string, MediaStream>
   volume: number
+  streamVolume: number
+  watchingLive: boolean
+  activeScreenPeerId: string | null
   deafened: boolean
   sinkId: string
   onResumeAudioContext: () => Promise<void>
@@ -67,7 +71,11 @@ interface RemoteAudioPoolProps {
 
 export function RemoteAudioPool({
   audioStreams,
+  screenAudioStreams,
   volume,
+  streamVolume,
+  watchingLive,
+  activeScreenPeerId,
   deafened,
   sinkId,
   onResumeAudioContext,
@@ -84,23 +92,51 @@ export function RemoteAudioPool({
     setAutoplayBlocked(false)
   }
 
-  const audioTrackItems: { key: string; track: MediaStreamTrack }[] = []
+  const audioTrackItems: {
+    key: string
+    track: MediaStreamTrack
+    targetVolume: number
+    targetMuted: boolean
+  }[] = []
+
+  // Voice chat tracks (always audible unless deafened)
   for (const [peerId, stream] of audioStreams.entries()) {
     for (const track of stream.getAudioTracks()) {
       if (track.readyState === 'live') {
-        audioTrackItems.push({ key: `${peerId}:${track.id}`, track })
+        audioTrackItems.push({
+          key: `voice:${peerId}:${track.id}`,
+          track,
+          targetVolume: volume,
+          targetMuted: deafened,
+        })
+      }
+    }
+  }
+
+  // Screen-share / live stream audio tracks (controlled by streamVolume & watchingLive)
+  for (const [peerId, stream] of screenAudioStreams.entries()) {
+    const isWatchedStream =
+      watchingLive && (activeScreenPeerId === null || activeScreenPeerId === peerId)
+    for (const track of stream.getAudioTracks()) {
+      if (track.readyState === 'live') {
+        audioTrackItems.push({
+          key: `screen:${peerId}:${track.id}`,
+          track,
+          targetVolume: streamVolume,
+          targetMuted: deafened || !isWatchedStream || streamVolume <= 0,
+        })
       }
     }
   }
 
   return (
     <>
-      {audioTrackItems.map(({ key, track }) => (
+      {audioTrackItems.map(({ key, track, targetVolume, targetMuted }) => (
         <RemoteTrackAudio
           key={key}
           track={track}
-          volume={volume}
-          deafened={deafened}
+          volume={targetVolume}
+          deafened={targetMuted}
           sinkId={sinkId}
           onAutoplayBlocked={handleAutoplayBlocked}
         />
