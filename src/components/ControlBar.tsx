@@ -10,6 +10,8 @@ import {
   MonitorUp,
   PhoneOff,
   SlidersHorizontal,
+  Video,
+  VideoOff,
   Volume2,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -19,6 +21,7 @@ import type { EnvironmentCapabilities } from '../utils/environment'
 interface ControlBarProps {
   micMuted: boolean
   isSharingScreen: boolean
+  isSharingCamera: boolean
   streamQuality: StreamQuality
   volume: number
   deafened: boolean
@@ -27,6 +30,7 @@ interface ControlBarProps {
   env: EnvironmentCapabilities
   onToggleMic: () => void
   onToggleScreenShare: () => void
+  onToggleCameraShare: () => void
   onChangeQuality: (quality: StreamQuality) => void
   onChangeVolume: (vol: number) => void
   onToggleDeafen: () => void
@@ -38,6 +42,7 @@ interface ControlBarProps {
 export function ControlBar({
   micMuted,
   isSharingScreen,
+  isSharingCamera,
   streamQuality,
   volume,
   deafened,
@@ -46,6 +51,7 @@ export function ControlBar({
   env,
   onToggleMic,
   onToggleScreenShare,
+  onToggleCameraShare,
   onChangeQuality,
   onChangeVolume,
   onToggleDeafen,
@@ -239,7 +245,7 @@ export function ControlBar({
           <button
             type="button"
             onClick={() => setOpenMenu((m) => (m === 'quality' ? null : 'quality'))}
-            className={`flex h-12 items-center gap-1 rounded-r-2xl border px-2.5 text-[11px] font-mono font-semibold transition ${
+            className={`flex h-12 items-center gap-1 rounded-r-2xl border px-2 text-[11px] font-mono font-semibold transition ${
               openMenu === 'quality'
                 ? 'border-[#FF6B1A] bg-[#FF6B1A]/20 text-[#FF9F1C]'
                 : 'border-white/10 bg-[#161920] text-[#D1D5DB] hover:border-white/20'
@@ -254,6 +260,21 @@ export function ControlBar({
             <ChevronUp className="h-3.5 w-3.5 text-[#6B7280]" />
           </button>
         </div>
+
+        {/* Camera Share (Works on Android Chrome, iOS Safari & Desktop) */}
+        <button
+          type="button"
+          onClick={onToggleCameraShare}
+          className={`flex h-12 min-w-11 items-center justify-center rounded-2xl border px-2.5 transition active:scale-95 ${
+            isSharingCamera
+              ? 'border-[#FF6B1A] bg-[#FF6B1A] text-black shadow-lg shadow-[#FF6B1A]/25 hover:bg-[#FF9F1C]'
+              : 'border-white/10 bg-[#1C2029] text-[#F5F7FA] hover:border-[#FF6B1A]/60'
+          }`}
+          aria-label={isSharingCamera ? 'ปิดกล้อง' : 'แชร์กล้อง'}
+          title={isSharingCamera ? 'ปิดกล้อง' : 'แชร์กล้อง (รองรับมือถือ Android/iOS)'}
+        >
+          {isSharingCamera ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5 text-[#FF9F1C]" />}
+        </button>
 
         {/* Audio Output / Volume */}
         <button

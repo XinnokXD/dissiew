@@ -6,9 +6,15 @@ import { LocalSignaling } from '../services/signaling/LocalSignaling'
 import { QuickRelaySignaling } from '../services/signaling/QuickRelaySignaling'
 import type { SignalingAdapter } from '../services/signaling/SignalingAdapter'
 import {
+  isNativeScreenShareAvailable,
+  startNativeScreenShareSession,
+  type NativeScreenSession,
+} from '../services/native/nativeScreenShare'
+import {
   ScreenCaptureCancelledError,
   ScreenCaptureUnsupportedError,
   WebRTCManager,
+  captureCameraMedia,
   captureScreenMedia,
 } from '../services/webrtc/WebRTCManager'
 import type {
@@ -83,9 +89,12 @@ export function RoomView({
     },
   ])
   const [micMuted, setMicMuted] = useState(initialMuted)
-  const [isSharingScreen, setIsSharingScreen] = useState(false)
+  const [localShareMode, setLocalShareMode] = useState<'none' | 'screen' | 'camera'>('none')
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('environment')
   const [streamQuality, setStreamQuality] = useState<StreamQuality>('smooth')
   const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null)
+  const isSharingScreen = localShareMode !== 'none'
+  const canShareScreen = env.supportsGetDisplayMedia || isNativeScreenShareAvailable()
   const [remoteScreenStreams, setRemoteScreenStreams] = useState<Map<string, MediaStream>>(
     () => new Map(),
   )
@@ -108,6 +117,7 @@ export function RoomView({
   const signalingRef = useRef<SignalingAdapter | null>(null)
   const rtcRef = useRef<WebRTCManager | null>(null)
   const vadRef = useRef<VoiceActivityDetector | null>(null)
+  const nativeSessionRef = useRef<NativeScreenSession | null>(null)
   const chatOpenRef = useRef(chatOpen)
   const seenMsgIdsRef = useRef<Set<string>>(new Set())
 
@@ -174,7 +184,9 @@ export function RoomView({
           onScreenShareEndedLocally: () => {
             if (cancelled) return
             setLocalScreenStream(null)
-            setIsSharingScreen(false)
+            setLocalShareMode('none')
+            void nativeSessionRef.current?.stop()
+            nativeSessionRef.current = null
             onNotify('หยุดแชร์หน้าจอแล้ว', undefined, 'info')
           },
           onError: (msg) => {
@@ -283,6 +295,8 @@ export function RoomView({
 
     return () => {
       cancelled = true
+      void nativeSessionRef.current?.stop()
+      nativeSessionRef.current = null
       vad.destroy()
       vadRef.current = null
       void rtcRef.current?.destroy()
@@ -375,23 +389,65 @@ export function RoomView({
     }
   }
 
-  // Strictly calls captureScreenMedia() inside direct user click handler!
+  const stopCurrentVideoShare = async () => {
+    const rtc = rtcRef.current
+    if (nativeSessionRef.current) {
+      await nativeSessionRef.current.stop()
+      nativeSessionRef.current = null
+    }
+    if (rtc) {
+      await rtc.stopScreenShare(false)
+    }
+    setLocalScreenStream(null)
+    setLocalShareMode('none')
+  }
+
+  // Strictly calls captureScreenMedia() or native MediaProjection/ReplayKit inside direct user click handler!
   const handleToggleScreenShare = async () => {
     const rtc = rtcRef.current
     if (!rtc) return
 
-    if (isSharingScreen) {
-      await rtc.stopScreenShare(false)
-      setLocalScreenStream(null)
-      setIsSharingScreen(false)
+    if (localShareMode === 'screen') {
+      await stopCurrentVideoShare()
       return
     }
 
+    // Stop camera first if currently sharing camera
+    if (localShareMode === 'camera') {
+      await stopCurrentVideoShare()
+    }
+
+    // 1. Native Android (MediaProjection) / iOS (ReplayKit) inside Capacitor App
+    if (isNativeScreenShareAvailable()) {
+      try {
+        const session = await startNativeScreenShareSession(streamQuality, () => {
+          void rtcRef.current?.stopScreenShare(false)
+          nativeSessionRef.current = null
+          setLocalScreenStream(null)
+          setLocalShareMode('none')
+          onNotify('หยุดแชร์หน้าจอแล้ว', undefined, 'info')
+        })
+        nativeSessionRef.current = session
+        await rtc.attachLocalScreenStream(session.stream, streamQuality)
+        setLocalScreenStream(session.stream)
+        setLocalShareMode('screen')
+        setActiveScreenPeerId((curr) => curr ?? localPeerId)
+        onNotify('เริ่มแชร์หน้าจอมือถือแล้ว', 'กำลังถ่ายทอดหน้าจอของคุณแบบเรียลไทม์', 'success')
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'ไม่สามารถเริ่มแชร์หน้าจอได้'
+        if (!/ยกเลิก|cancel/i.test(msg)) {
+          onNotify('แชร์หน้าจอไม่สำเร็จ', msg, 'error')
+        }
+      }
+      return
+    }
+
+    // 2. Standard Web Browser getDisplayMedia (Desktop Chrome/Edge/Safari/Firefox)
     try {
       const result = await captureScreenMedia()
       await rtc.attachLocalScreenStream(result.stream, streamQuality)
       setLocalScreenStream(result.stream)
-      setIsSharingScreen(true)
+      setLocalShareMode('screen')
       setActiveScreenPeerId((curr) => curr ?? localPeerId)
 
       if (result.fellBackNoAudio) {
@@ -415,8 +471,8 @@ export function RoomView({
       }
       if (err instanceof ScreenCaptureUnsupportedError) {
         onNotify(
-          'ไม่รองรับการแชร์หน้าจอ',
-          'เบราว์เซอร์นี้ไม่รองรับ getDisplayMedia (เช่น iOS Safari หรือเปิดในแอปแชท/ไม่ผ่าน HTTPS)',
+          'เบราว์เซอร์มือถือไม่รองรับแชร์จอ',
+          'กดปุ่ม "แชร์กล้อง" ข้างๆ เพื่อส่งภาพสด หรือติดตั้งแอป Dissiew Android APK เพื่อแชร์หน้าจอมือถือได้จริง',
           'warning',
         )
         return
@@ -429,8 +485,64 @@ export function RoomView({
     }
   }
 
+  const handleToggleCameraShare = async () => {
+    const rtc = rtcRef.current
+    if (!rtc) return
+
+    if (localShareMode === 'camera') {
+      await stopCurrentVideoShare()
+      onNotify('ปิดกล้องแล้ว', undefined, 'info')
+      return
+    }
+
+    if (localShareMode === 'screen') {
+      await stopCurrentVideoShare()
+    }
+
+    try {
+      const stream = await captureCameraMedia(cameraFacing)
+      await rtc.attachLocalScreenStream(stream, streamQuality)
+      setLocalScreenStream(stream)
+      setLocalShareMode('camera')
+      setActiveScreenPeerId((curr) => curr ?? localPeerId)
+      onNotify(
+        'เริ่มแชร์กล้องแล้ว',
+        cameraFacing === 'user' ? 'กำลังถ่ายทอดจากกล้องหน้า' : 'กำลังถ่ายทอดจากกล้องหลัง',
+        'success',
+      )
+    } catch (err) {
+      onNotify(
+        'เปิดกล้องไม่สำเร็จ',
+        err instanceof Error ? err.message : 'กรุณาอนุญาตสิทธิ์กล้องในการตั้งค่าเบราว์เซอร์',
+        'error',
+      )
+    }
+  }
+
+  const handleFlipCamera = async () => {
+    const rtc = rtcRef.current
+    if (!rtc || localShareMode !== 'camera') return
+    const nextFacing = cameraFacing === 'user' ? 'environment' : 'user'
+    try {
+      const stream = await captureCameraMedia(nextFacing)
+      await rtc.attachLocalScreenStream(stream, streamQuality)
+      setCameraFacing(nextFacing)
+      setLocalScreenStream(stream)
+      onNotify(
+        nextFacing === 'user' ? 'สลับเป็นกล้องหน้าแล้ว' : 'สลับเป็นกล้องหลังแล้ว',
+        undefined,
+        'info',
+      )
+    } catch {
+      onNotify('สลับกล้องไม่สำเร็จ', 'อุปกรณ์นี้อาจมีกล้องเพียงตัวเดียว', 'warning')
+    }
+  }
+
   const handleChangeQuality = async (quality: StreamQuality) => {
     setStreamQuality(quality)
+    if (nativeSessionRef.current) {
+      await nativeSessionRef.current.updateQuality(quality)
+    }
     if (rtcRef.current) {
       await rtcRef.current.setStreamQuality(quality)
     }
@@ -467,6 +579,10 @@ export function RoomView({
   }
 
   const handleLeave = async () => {
+    if (nativeSessionRef.current) {
+      await nativeSessionRef.current.stop()
+      nativeSessionRef.current = null
+    }
     await rtcRef.current?.destroy()
     await signalingRef.current?.leaveRoom()
     onLeave()
@@ -566,9 +682,14 @@ export function RoomView({
         roomCode={roomCode}
         inviteUrl={inviteUrl}
         env={env}
+        canShareScreen={canShareScreen}
         localIsSharing={isSharingScreen}
+        localShareMode={localShareMode}
+        cameraFacing={cameraFacing}
         streamQuality={streamQuality}
         onStartScreenShare={() => void handleToggleScreenShare()}
+        onStartCameraShare={() => void handleToggleCameraShare()}
+        onFlipCamera={() => void handleFlipCamera()}
         onChangeQuality={(q) => void handleChangeQuality(q)}
         onCopyInvite={handleCopyInvite}
         onNotify={onNotify}
@@ -586,7 +707,8 @@ export function RoomView({
       {/* Floating bottom thumb-friendly dock */}
       <ControlBar
         micMuted={micMuted}
-        isSharingScreen={isSharingScreen}
+        isSharingScreen={localShareMode === 'screen'}
+        isSharingCamera={localShareMode === 'camera'}
         streamQuality={streamQuality}
         volume={volume}
         deafened={deafened}
@@ -595,6 +717,7 @@ export function RoomView({
         env={env}
         onToggleMic={() => void handleToggleMic()}
         onToggleScreenShare={() => void handleToggleScreenShare()}
+        onToggleCameraShare={() => void handleToggleCameraShare()}
         onChangeQuality={(q) => void handleChangeQuality(q)}
         onChangeVolume={(v) => {
           setVolume(v)

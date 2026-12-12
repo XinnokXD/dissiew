@@ -8,6 +8,8 @@ import {
   RotateCcw,
   Share2,
   Smartphone,
+  SwitchCamera,
+  Video,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
@@ -32,9 +34,14 @@ interface ScreenStageProps {
   roomCode: string
   inviteUrl: string
   env: EnvironmentCapabilities
+  canShareScreen: boolean
   localIsSharing: boolean
+  localShareMode: 'none' | 'screen' | 'camera'
+  cameraFacing: 'user' | 'environment'
   streamQuality: StreamQuality
   onStartScreenShare: () => void
+  onStartCameraShare: () => void
+  onFlipCamera: () => void
   onChangeQuality: (quality: StreamQuality) => void
   onCopyInvite: () => Promise<boolean>
   onNotify: (title: string, message?: string, type?: 'info' | 'warning' | 'success') => void
@@ -50,9 +57,14 @@ export function ScreenStage({
   roomCode,
   inviteUrl,
   env,
+  canShareScreen,
   localIsSharing,
+  localShareMode,
+  cameraFacing,
   streamQuality,
   onStartScreenShare,
+  onStartCameraShare,
+  onFlipCamera,
   onChangeQuality,
   onCopyInvite,
   onNotify,
@@ -394,23 +406,37 @@ export function ScreenStage({
             </span>
           </div>
 
-          {/* Local sharer live quality pills */}
+          {/* Local sharer live quality pills + flip camera */}
           {localIsSharing && activeEntry.isLocal && (
-            <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-full border border-white/10 bg-black/70 p-1 backdrop-blur-md">
-              {(['saver', 'smooth', 'hd'] as StreamQuality[]).map((q) => (
+            <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
+              <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/70 p-1 backdrop-blur-md">
+                {(['saver', 'smooth', 'hd'] as StreamQuality[]).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => onChangeQuality(q)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      streamQuality === q
+                        ? 'bg-[#FF6B1A] text-black'
+                        : 'text-[#D1D5DB] hover:bg-white/10'
+                    }`}
+                  >
+                    {q === 'saver' ? '480p' : q === 'smooth' ? '720p' : '1080p'}
+                  </button>
+                ))}
+              </div>
+
+              {localShareMode === 'camera' && (
                 <button
-                  key={q}
                   type="button"
-                  onClick={() => onChangeQuality(q)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                    streamQuality === q
-                      ? 'bg-[#FF6B1A] text-black'
-                      : 'text-[#D1D5DB] hover:bg-white/10'
-                  }`}
+                  onClick={onFlipCamera}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md transition hover:border-[#FF6B1A] hover:text-[#FF9F1C]"
+                  title="สลับกล้องหน้า/หลัง"
                 >
-                  {q === 'saver' ? '480p' : q === 'smooth' ? '720p' : '1080p'}
+                  <SwitchCamera className="h-3.5 w-3.5 text-[#FF9F1C]" />
+                  <span>{cameraFacing === 'user' ? 'กล้องหน้า' : 'กล้องหลัง'}</span>
                 </button>
-              ))}
+              )}
             </div>
           )}
 
@@ -525,13 +551,13 @@ export function ScreenStage({
                 : 'ห้องเสียงพร้อมแล้ว — ยังไม่มีใครแชร์หน้าจอ'}
             </p>
             <p className="text-xs leading-relaxed text-[#9CA3AF]">
-              {env.supportsGetDisplayMedia
-                ? 'กด "แชร์หน้าจอ" ด้านล่างเพื่อถ่ายทอดเกม แท็บเบราว์เซอร์ หรือแอปต่างๆ พร้อมปรับความคมชัดได้ตลอดเวลา'
-                : 'เบราว์เซอร์มือถือนี้ยังไม่รองรับการส่งภาพหน้าจอ (iOS Safari จำกัด getDisplayMedia) แต่คุณยังคุยเสียง แชท และดูหน้าจอที่เพื่อนแชร์ได้ตามปกติ'}
+              {canShareScreen
+                ? 'กด "แชร์หน้าจอ" หรือ "แชร์กล้อง" เพื่อส่งภาพสดพร้อมปรับความคมชัดได้ตลอดเวลา'
+                : 'เบราว์เซอร์มือถือนี้ยังไม่รองรับการส่งภาพหน้าจอตรงๆ — คุณสามารถกด "แชร์กล้อง" เพื่อส่งภาพสด หรือใช้แอป Dissiew Android APK เพื่อแชร์หน้าจอมือถือได้ครับ'}
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-              {env.supportsGetDisplayMedia && (
+              {canShareScreen && (
                 <button
                   type="button"
                   onClick={onStartScreenShare}
@@ -539,6 +565,21 @@ export function ScreenStage({
                 >
                   <MonitorUp className="h-4 w-4" />
                   <span>แชร์หน้าจอ</span>
+                </button>
+              )}
+
+              {env.supportsGetUserMedia && (
+                <button
+                  type="button"
+                  onClick={onStartCameraShare}
+                  className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition active:scale-[0.98] ${
+                    canShareScreen
+                      ? 'border border-white/12 bg-[#161920] text-[#F5F7FA] hover:border-[#FF6B1A]/60'
+                      : 'bg-[#FF6B1A] text-black shadow-lg shadow-[#FF6B1A]/20 hover:bg-[#FF9F1C]'
+                  }`}
+                >
+                  <Video className="h-4 w-4" />
+                  <span>แชร์กล้อง</span>
                 </button>
               )}
 

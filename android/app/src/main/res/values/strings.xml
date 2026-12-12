@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Dissiew</string>
+    <string name="title_activity_main">Dissiew</string>
+    <string name="package_name">app.dissiew.voice</string>
+    <string name="custom_url_scheme">app.dissiew.voice</string>
+</resources>

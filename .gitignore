@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Native build outputs
+android/build/
+android/app/build/
+android/.gradle/
+ios/App/Pods/

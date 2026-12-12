@@ -92,6 +92,36 @@ export async function captureScreenMedia(): Promise<ScreenCaptureResult> {
   }
 }
 
+export async function captureCameraMedia(
+  facingMode: 'user' | 'environment' = 'environment',
+): Promise<MediaStream> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.getUserMedia !== 'function'
+  ) {
+    throw new Error('เบราว์เซอร์นี้ไม่รองรับการเปิดกล้อง')
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 30 },
+      },
+      audio: false,
+    })
+  } catch {
+    // Fallback to basic video constraint if facingMode/resolution is rejected
+    return await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: false,
+    })
+  }
+}
+
 interface PrevStatsSnapshot {
   ts: number
   videoBytes: number
