@@ -1,17 +1,6 @@
-const CACHE_NAME = 'dissiew-shell-v7';
-const PRECACHE_URLS = [
-  './',
-  './manifest.json',
-  './favicon.svg',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/apple-touch-icon.png',
-];
+const CACHE_NAME = 'dissiew-shell-v8';
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => undefined),
-  );
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -37,39 +26,22 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/@vite') ||
     url.pathname.includes('/@react-refresh') ||
     url.pathname.includes('/src/') ||
-    url.pathname.includes('/node_modules/')
+    url.pathname.includes('/node_modules/') ||
+    url.pathname.endsWith('.apk')
   ) {
     return;
   }
 
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./', copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(() => caches.match('./').then((cached) => cached || Response.error())),
-    );
-    return;
-  }
-
+  // Network-first for all same-origin assets so users always receive the latest UI fixes immediately
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(() => cached || Response.error());
-
-      return cached || networkFetch;
-    }),
+    fetch(request, { cache: 'no-cache' })
+      .then((response) => {
+        if (response && response.ok && response.type === 'basic') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+        }
+        return response;
+      })
+      .catch(() => caches.match(request).then((cached) => cached || caches.match('./'))),
   );
 });
