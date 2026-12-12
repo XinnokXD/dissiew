@@ -1,5 +1,5 @@
 import { Volume2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 interface RemoteTrackAudioProps {
   track: MediaStreamTrack
@@ -22,6 +22,9 @@ function RemoteTrackAudio({
   onAutoplayBlocked,
 }: RemoteTrackAudioProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const onBlockedRef = useRef(onAutoplayBlocked)
+  onBlockedRef.current = onAutoplayBlocked
+
   const singleTrackStream = useMemo(() => new MediaStream([track]), [track])
 
   useEffect(() => {
@@ -29,9 +32,12 @@ function RemoteTrackAudio({
     if (!el) return
     el.srcObject = singleTrackStream
     el.play().catch(() => {
-      onAutoplayBlocked()
+      onBlockedRef.current()
     })
-  }, [singleTrackStream, onAutoplayBlocked])
+    return () => {
+      el.srcObject = null
+    }
+  }, [singleTrackStream])
 
   useEffect(() => {
     const el = audioRef.current
@@ -67,6 +73,9 @@ export function RemoteAudioPool({
   onResumeAudioContext,
 }: RemoteAudioPoolProps) {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
+  const handleAutoplayBlocked = useCallback(() => {
+    setAutoplayBlocked(true)
+  }, [])
 
   const handleEnableAudio = async () => {
     await onResumeAudioContext()
@@ -93,7 +102,7 @@ export function RemoteAudioPool({
           volume={volume}
           deafened={deafened}
           sinkId={sinkId}
-          onAutoplayBlocked={() => setAutoplayBlocked(true)}
+          onAutoplayBlocked={handleAutoplayBlocked}
         />
       ))}
 

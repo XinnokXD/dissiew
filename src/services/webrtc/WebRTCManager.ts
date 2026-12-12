@@ -305,6 +305,8 @@ export class WebRTCManager {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
+        sampleRate: { ideal: 48000 },
+        channelCount: { ideal: 1 },
       },
       video: false,
     })
@@ -324,6 +326,7 @@ export class WebRTCManager {
       } else {
         state.micSender = state.pc.addTrack(track, stream)
       }
+      void this.applyAudioBitrate(state.micSender, 64_000)
     }
 
     await this.signaling.updateLocalPeer({ micMuted: false })
@@ -522,6 +525,7 @@ export class WebRTCManager {
     // Attach existing local tracks to new peer connection
     if (this.localMicTrack && this.localMicStream && this.localMicTrack.readyState === 'live') {
       state.micSender = pc.addTrack(this.localMicTrack, this.localMicStream)
+      void this.applyAudioBitrate(state.micSender, 64_000)
     }
     if (
       this.localScreenVideoTrack &&
@@ -734,17 +738,21 @@ export class WebRTCManager {
     await Promise.all(tasks)
   }
 
-  private async applyScreenAudioQuality(sender: RTCRtpSender): Promise<void> {
+  private async applyAudioBitrate(sender: RTCRtpSender, bitrateBps: number): Promise<void> {
     try {
       const params = sender.getParameters()
       if (!params.encodings || params.encodings.length === 0) {
         params.encodings = [{}]
       }
-      params.encodings[0].maxBitrate = 128_000
+      params.encodings[0].maxBitrate = bitrateBps
       await sender.setParameters(params)
     } catch {
       // ignore if browser doesn't allow audio sender bitrate tuning
     }
+  }
+
+  private async applyScreenAudioQuality(sender: RTCRtpSender): Promise<void> {
+    await this.applyAudioBitrate(sender, 128_000)
   }
 
   private async applyQualityToSender(

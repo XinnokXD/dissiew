@@ -27,7 +27,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
 
@@ -35,8 +34,18 @@ import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 public class ScreenCaptureService extends Service {
     public static final String ACTION_START = "app.dissiew.voice.ACTION_START_CAPTURE";
@@ -50,17 +59,17 @@ public class ScreenCaptureService extends Service {
     private static final String CHANNEL_ID = "dissiew_screen_capture";
     private static final int NOTIFICATION_ID = 4201;
     private static final int AUDIO_SAMPLE_RATE = 48000;
-    private static final int AUDIO_CHANNELS = 2;
+    private static final String MJPEG_BOUNDARY = "dissiewframe";
 
-    public interface FrameListener {
-        void onFrame(String base64Jpeg, int width, int height);
-        void onAudio(String base64Pcm16, int sampleRate, int channels);
+    public interface StatusListener {
+        void onStarted(int streamPort, int width, int height);
         void onStopped();
     }
 
-    private static volatile FrameListener frameListener;
+    private static volatile StatusListener statusListener;
     private static volatile int targetFps = 30;
-    private static volatile int targetJpegQuality = 82;
+    private static volatile int targetJpegQuality = 76;
+    private static volatile int activeStreamPort = 0;
 
     private MediaProjection mediaProjection;
     private VirtualDisplay virtualDisplay;
@@ -71,17 +80,37 @@ public class ScreenCaptureService extends Service {
     private Thread audioThread;
     private volatile boolean capturingAudio = false;
     private long lastFrameTimeMs = 0L;
-    private int captureWidth = 720;
+    private int captureWidth = 640;
     private int captureHeight = 1280;
     private boolean notifiedStop = false;
 
-    public static void setFrameListener(@Nullable FrameListener listener) {
-        frameListener = listener;
+    // Reusable buffers to minimize GC pauses during high-FPS capture
+    private Bitmap reusableRawBitmap;
+    private int reusableRawWidth = 0;
+    private int reusableRawHeight = 0;
+    private final ByteArrayOutputStream jpegBaos = new ByteArrayOutputStream(131072);
+
+    // Localhost-only binary HTTP streaming server (zero Base64 / zero evaluateJavascript overhead)
+    private ServerSocket serverSocket;
+    private Thread serverAcceptThread;
+    private volatile boolean serverRunning = false;
+    private final Object frameLock = new Object();
+    private volatile byte[] latestJpeg = null;
+    private volatile long frameSeq = 0L;
+    private final CopyOnWriteArrayList<LinkedBlockingQueue<byte[]>> audioClientQueues =
+            new CopyOnWriteArrayList<>();
+
+    public static void setStatusListener(@Nullable StatusListener listener) {
+        statusListener = listener;
+    }
+
+    public static int getActiveStreamPort() {
+        return activeStreamPort;
     }
 
     public static void updateQuality(int fps, int jpegQuality) {
         targetFps = Math.max(5, Math.min(60, fps));
-        targetJpegQuality = Math.max(35, Math.min(90, jpegQuality));
+        targetJpegQuality = Math.max(40, Math.min(90, jpegQuality));
     }
 
     @Override
@@ -103,8 +132,8 @@ public class ScreenCaptureService extends Service {
             int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
             Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
             int maxHeight = intent.getIntExtra(EXTRA_MAX_HEIGHT, 720);
-            int fps = intent.getIntExtra(EXTRA_FPS, 20);
-            int jpegQuality = intent.getIntExtra(EXTRA_JPEG_QUALITY, 68);
+            int fps = intent.getIntExtra(EXTRA_FPS, 30);
+            int jpegQuality = intent.getIntExtra(EXTRA_JPEG_QUALITY, 76);
             updateQuality(fps, jpegQuality);
 
             if (resultCode != Activity.RESULT_OK || resultData == null) {
@@ -125,14 +154,150 @@ public class ScreenCaptureService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
 
+            startLocalStreamServer();
             startProjection(resultCode, resultData, maxHeight);
         }
 
         return START_NOT_STICKY;
     }
 
+    private void startLocalStreamServer() {
+        stopLocalStreamServer();
+        try {
+            serverSocket = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+            activeStreamPort = serverSocket.getLocalPort();
+            serverRunning = true;
+
+            serverAcceptThread = new Thread(() -> {
+                while (serverRunning && serverSocket != null && !serverSocket.isClosed()) {
+                    try {
+                        Socket client = serverSocket.accept();
+                        client.setTcpNoDelay(true);
+                        new Thread(() -> handleHttpClient(client), "DissiewHttpClient").start();
+                    } catch (Throwable ignored) {
+                        if (!serverRunning) break;
+                    }
+                }
+            }, "DissiewLocalServer");
+            serverAcceptThread.start();
+        } catch (Throwable ignored) {
+            activeStreamPort = 0;
+        }
+    }
+
+    private void handleHttpClient(Socket socket) {
+        try (Socket s = socket) {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII)
+            );
+            String requestLine = reader.readLine();
+            if (requestLine == null) return;
+            // Drain remaining request headers
+            String headerLine;
+            while ((headerLine = reader.readLine()) != null && !headerLine.isEmpty()) {
+                // ignore
+            }
+
+            OutputStream out = s.getOutputStream();
+            if (requestLine.startsWith("GET /video.mjpeg")) {
+                streamMjpegToClient(out);
+            } else if (requestLine.startsWith("GET /audio.pcm")) {
+                streamPcmToClient(out);
+            } else {
+                byte[] resp = ("HTTP/1.1 200 OK\r\n"
+                        + "Access-Control-Allow-Origin: *\r\n"
+                        + "Content-Length: 2\r\n\r\nOK").getBytes(StandardCharsets.US_ASCII);
+                out.write(resp);
+                out.flush();
+            }
+        } catch (Throwable ignored) {
+            // Client disconnected normally
+        }
+    }
+
+    private void streamMjpegToClient(OutputStream out) throws Exception {
+        String headers = "HTTP/1.1 200 OK\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Cross-Origin-Resource-Policy: cross-origin\r\n"
+                + "Cache-Control: no-store, no-cache, must-revalidate\r\n"
+                + "Pragma: no-cache\r\n"
+                + "Connection: close\r\n"
+                + "Content-Type: multipart/x-mixed-replace; boundary=" + MJPEG_BOUNDARY + "\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+
+        long lastSentSeq = -1L;
+        while (serverRunning) {
+            byte[] jpeg;
+            synchronized (frameLock) {
+                while (serverRunning && (latestJpeg == null || frameSeq == lastSentSeq)) {
+                    frameLock.wait(250);
+                }
+                if (!serverRunning) break;
+                jpeg = latestJpeg;
+                lastSentSeq = frameSeq;
+            }
+            if (jpeg == null || jpeg.length == 0) continue;
+
+            String partHeader = "--" + MJPEG_BOUNDARY + "\r\n"
+                    + "Content-Type: image/jpeg\r\n"
+                    + "Content-Length: " + jpeg.length + "\r\n\r\n";
+            out.write(partHeader.getBytes(StandardCharsets.US_ASCII));
+            out.write(jpeg);
+            out.write("\r\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+        }
+    }
+
+    private void streamPcmToClient(OutputStream out) throws Exception {
+        String headers = "HTTP/1.1 200 OK\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Cross-Origin-Resource-Policy: cross-origin\r\n"
+                + "Cache-Control: no-store, no-cache\r\n"
+                + "Connection: close\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+
+        LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(16);
+        audioClientQueues.add(queue);
+        try {
+            while (serverRunning) {
+                byte[] chunk = queue.poll(300, TimeUnit.MILLISECONDS);
+                if (chunk != null && chunk.length > 0) {
+                    out.write(chunk);
+                    out.flush();
+                }
+            }
+        } finally {
+            audioClientQueues.remove(queue);
+        }
+    }
+
+    private void stopLocalStreamServer() {
+        serverRunning = false;
+        activeStreamPort = 0;
+        synchronized (frameLock) {
+            latestJpeg = null;
+            frameLock.notifyAll();
+        }
+        audioClientQueues.clear();
+        if (serverSocket != null) {
+            try {
+                serverSocket.close();
+            } catch (Throwable ignored) {
+                // ignore
+            }
+            serverSocket = null;
+        }
+        if (serverAcceptThread != null) {
+            serverAcceptThread.interrupt();
+            serverAcceptThread = null;
+        }
+    }
+
     private void startProjection(int resultCode, Intent resultData, int maxHeight) {
-        cleanupProjection();
+        cleanupProjectionOnly();
 
         MediaProjectionManager pm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         if (pm == null) {
@@ -173,17 +338,18 @@ public class ScreenCaptureService extends Service {
         int screenH = Math.max(640, metrics.heightPixels);
         int density = Math.max(160, metrics.densityDpi);
 
-        // Scale by SHORT side so 720p on a 1080x2400 phone is crisp 720x1600 (not blurry 324x720)
-        int targetShortSide = Math.max(480, Math.min(1080, maxHeight));
+        // Crisp & fast short-side scaling:
+        // 480p -> 480 short / 960 long; 720p -> 640 short / 1280 long; 1080p -> 720 short / 1600 long
+        int targetShortSide = maxHeight <= 480 ? 480 : maxHeight <= 720 ? 640 : 720;
+        int maxLongSide = maxHeight <= 480 ? 960 : maxHeight <= 720 ? 1280 : 1600;
         int shortSide = Math.min(screenW, screenH);
         int longSide = Math.max(screenW, screenH);
         float scale = 1.0f;
         if (shortSide > targetShortSide) {
             scale = (float) targetShortSide / (float) shortSide;
         }
-        // Cap long side at 1920px so JPEG encoding stays fast and smooth
-        if (longSide * scale > 1920f) {
-            scale = 1920f / (float) longSide;
+        if (longSide * scale > (float) maxLongSide) {
+            scale = (float) maxLongSide / (float) longSide;
         }
 
         captureWidth = Math.max(320, ((int) (screenW * scale)) & ~1);
@@ -211,23 +377,36 @@ public class ScreenCaptureService extends Service {
                 int rowPadding = rowStride - pixelStride * captureWidth;
 
                 int bitmapWidth = captureWidth + rowPadding / pixelStride;
-                Bitmap rawBitmap = Bitmap.createBitmap(bitmapWidth, captureHeight, Bitmap.Config.ARGB_8888);
-                rawBitmap.copyPixelsFromBuffer(buffer);
+                if (reusableRawBitmap == null
+                        || reusableRawWidth != bitmapWidth
+                        || reusableRawHeight != captureHeight) {
+                    if (reusableRawBitmap != null) {
+                        reusableRawBitmap.recycle();
+                    }
+                    reusableRawBitmap = Bitmap.createBitmap(bitmapWidth, captureHeight, Bitmap.Config.ARGB_8888);
+                    reusableRawWidth = bitmapWidth;
+                    reusableRawHeight = captureHeight;
+                }
+                reusableRawBitmap.copyPixelsFromBuffer(buffer);
 
-                Bitmap cropped = rawBitmap;
+                Bitmap toCompress = reusableRawBitmap;
+                boolean recycleCropped = false;
                 if (bitmapWidth != captureWidth) {
-                    cropped = Bitmap.createBitmap(rawBitmap, 0, 0, captureWidth, captureHeight);
-                    rawBitmap.recycle();
+                    toCompress = Bitmap.createBitmap(reusableRawBitmap, 0, 0, captureWidth, captureHeight);
+                    recycleCropped = true;
                 }
 
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                cropped.compress(Bitmap.CompressFormat.JPEG, targetJpegQuality, baos);
-                cropped.recycle();
+                jpegBaos.reset();
+                toCompress.compress(Bitmap.CompressFormat.JPEG, targetJpegQuality, jpegBaos);
+                if (recycleCropped) {
+                    toCompress.recycle();
+                }
 
-                String base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-                FrameListener listener = frameListener;
-                if (listener != null) {
-                    listener.onFrame(base64, captureWidth, captureHeight);
+                byte[] jpegBytes = jpegBaos.toByteArray();
+                synchronized (frameLock) {
+                    latestJpeg = jpegBytes;
+                    frameSeq++;
+                    frameLock.notifyAll();
                 }
             } catch (Throwable ignored) {
                 // Skip transient frame errors cleanly
@@ -250,6 +429,11 @@ public class ScreenCaptureService extends Service {
         );
 
         startInternalAudioCapture();
+
+        StatusListener listener = statusListener;
+        if (listener != null) {
+            listener.onStarted(activeStreamPort, captureWidth, captureHeight);
+        }
     }
 
     private void startInternalAudioCapture() {
@@ -279,9 +463,9 @@ public class ScreenCaptureService extends Service {
                     AudioFormat.CHANNEL_IN_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT
             );
-            // 40ms of 48kHz 16-bit stereo PCM = 48000 * 2ch * 2bytes * 0.04 = 7680 bytes
-            int chunkBytes = 7680;
-            int bufferSize = Math.max(minBuf * 3, chunkBytes * 6);
+            // 20ms of 48kHz 16-bit stereo PCM = 3840 bytes (low latency, ultra smooth over TCP)
+            int chunkBytes = 3840;
+            int bufferSize = Math.max(minBuf * 3, chunkBytes * 8);
 
             AudioRecord record = new AudioRecord.Builder()
                     .setAudioFormat(format)
@@ -304,11 +488,14 @@ public class ScreenCaptureService extends Service {
                 while (capturingAudio) {
                     try {
                         int read = record.read(pcmBuf, 0, pcmBuf.length);
-                        if (read > 0) {
-                            String b64 = Base64.encodeToString(pcmBuf, 0, read, Base64.NO_WRAP);
-                            FrameListener listener = frameListener;
-                            if (listener != null) {
-                                listener.onAudio(b64, AUDIO_SAMPLE_RATE, AUDIO_CHANNELS);
+                        if (read > 0 && !audioClientQueues.isEmpty()) {
+                            byte[] copy = new byte[read];
+                            System.arraycopy(pcmBuf, 0, copy, 0, read);
+                            for (LinkedBlockingQueue<byte[]> q : audioClientQueues) {
+                                if (!q.offer(copy)) {
+                                    q.poll();
+                                    q.offer(copy);
+                                }
                             }
                         }
                     } catch (Throwable ignored) {
@@ -318,7 +505,7 @@ public class ScreenCaptureService extends Service {
             }, "DissiewAudioCapture");
             audioThread.start();
         } catch (Throwable ignored) {
-            // If OS blocks internal audio capture, keep video sharing running cleanly
+            // Keep video capture running cleanly if OS blocks internal audio
         }
     }
 
@@ -387,7 +574,7 @@ public class ScreenCaptureService extends Service {
                 .build();
     }
 
-    private void cleanupProjection() {
+    private void cleanupProjectionOnly() {
         stopInternalAudioCapture();
         if (virtualDisplay != null) {
             virtualDisplay.release();
@@ -407,13 +594,20 @@ public class ScreenCaptureService extends Service {
             captureThread = null;
             captureHandler = null;
         }
+        if (reusableRawBitmap != null) {
+            reusableRawBitmap.recycle();
+            reusableRawBitmap = null;
+            reusableRawWidth = 0;
+            reusableRawHeight = 0;
+        }
     }
 
     private void stopCaptureAndNotify() {
-        cleanupProjection();
+        cleanupProjectionOnly();
+        stopLocalStreamServer();
         if (!notifiedStop) {
             notifiedStop = true;
-            FrameListener listener = frameListener;
+            StatusListener listener = statusListener;
             if (listener != null) {
                 listener.onStopped();
             }

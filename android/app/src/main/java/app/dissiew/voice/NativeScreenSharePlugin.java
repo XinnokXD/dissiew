@@ -18,14 +18,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "NativeScreenShare")
 public class NativeScreenSharePlugin extends Plugin {
     private int pendingMaxHeight = 720;
-    private int pendingFps = 20;
-    private int pendingJpegQuality = 68;
+    private int pendingFps = 30;
+    private int pendingJpegQuality = 76;
 
     @PluginMethod
     public void start(PluginCall call) {
         pendingMaxHeight = call.getInt("maxHeight", 720);
-        pendingFps = call.getInt("fps", 20);
-        pendingJpegQuality = call.getInt("jpegQuality", 68);
+        pendingFps = call.getInt("fps", 30);
+        pendingJpegQuality = call.getInt("jpegQuality", 76);
 
         MediaProjectionManager pm = (MediaProjectionManager)
                 getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
@@ -49,27 +49,30 @@ public class NativeScreenSharePlugin extends Plugin {
             return;
         }
 
-        ScreenCaptureService.setFrameListener(new ScreenCaptureService.FrameListener() {
-            @Override
-            public void onFrame(String base64Jpeg, int width, int height) {
-                JSObject payload = new JSObject();
-                payload.put("data", base64Jpeg);
-                payload.put("width", width);
-                payload.put("height", height);
-                notifyListeners("frame", payload);
-            }
+        final boolean[] resolved = { false };
 
+        ScreenCaptureService.setStatusListener(new ScreenCaptureService.StatusListener() {
             @Override
-            public void onAudio(String base64Pcm16, int sampleRate, int channels) {
-                JSObject payload = new JSObject();
-                payload.put("data", base64Pcm16);
-                payload.put("sampleRate", sampleRate);
-                payload.put("channels", channels);
-                notifyListeners("audio", payload);
+            public void onStarted(int streamPort, int width, int height) {
+                if (!resolved[0]) {
+                    resolved[0] = true;
+                    JSObject ret = new JSObject();
+                    ret.put("started", true);
+                    ret.put("port", streamPort);
+                    ret.put("width", width);
+                    ret.put("height", height);
+                    call.resolve(ret);
+                }
             }
 
             @Override
             public void onStopped() {
+                if (!resolved[0]) {
+                    resolved[0] = true;
+                    JSObject ret = new JSObject();
+                    ret.put("started", false);
+                    call.resolve(ret);
+                }
                 notifyListeners("stopped", new JSObject());
             }
         });
@@ -83,23 +86,19 @@ public class NativeScreenSharePlugin extends Plugin {
         serviceIntent.putExtra(ScreenCaptureService.EXTRA_JPEG_QUALITY, pendingJpegQuality);
 
         ContextCompat.startForegroundService(getContext(), serviceIntent);
-
-        JSObject ret = new JSObject();
-        ret.put("started", true);
-        call.resolve(ret);
     }
 
     @PluginMethod
     public void setQuality(PluginCall call) {
-        int fps = call.getInt("fps", 20);
-        int jpegQuality = call.getInt("jpegQuality", 68);
+        int fps = call.getInt("fps", 30);
+        int jpegQuality = call.getInt("jpegQuality", 76);
         ScreenCaptureService.updateQuality(fps, jpegQuality);
         call.resolve();
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
-        ScreenCaptureService.setFrameListener(null);
+        ScreenCaptureService.setStatusListener(null);
         Intent stopIntent = new Intent(getContext(), ScreenCaptureService.class);
         stopIntent.setAction(ScreenCaptureService.ACTION_STOP);
         getContext().stopService(stopIntent);

@@ -1,30 +1,17 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { QUALITY_PRESETS, type StreamQuality } from '../../types'
 
-interface NativeFrameEvent {
-  data: string
-  width: number
-  height: number
-}
-
-interface NativeAudioEvent {
-  data: string
-  sampleRate: number
-  channels?: number
+interface NativeStartResult {
+  started: boolean
+  port?: number
+  width?: number
+  height?: number
 }
 
 interface NativeScreenSharePlugin {
-  start(options: { maxHeight: number; fps: number; jpegQuality: number }): Promise<{ started: boolean }>
+  start(options: { maxHeight: number; fps: number; jpegQuality: number }): Promise<NativeStartResult>
   stop(): Promise<void>
   setQuality(options: { maxHeight: number; fps: number; jpegQuality: number }): Promise<void>
-  addListener(
-    eventName: 'frame',
-    listenerFunc: (event: NativeFrameEvent) => void,
-  ): Promise<PluginListenerHandle>
-  addListener(
-    eventName: 'audio',
-    listenerFunc: (event: NativeAudioEvent) => void,
-  ): Promise<PluginListenerHandle>
   addListener(
     eventName: 'stopped',
     listenerFunc: () => void,
@@ -42,28 +29,27 @@ function qualityToNativeParams(quality: StreamQuality) {
   return {
     maxHeight: preset.targetHeight,
     fps: Math.min(60, preset.maxFramerate),
-    jpegQuality: quality === 'saver' ? 72 : quality === 'smooth' ? 82 : quality === 'hd60' ? 80 : 88,
+    jpegQuality: quality === 'saver' ? 70 : quality === 'smooth' ? 76 : quality === 'hd60' ? 72 : 80,
   }
 }
 
 /**
  * AudioWorklet processor with a jitter-absorbing stereo ring buffer.
- * Eliminates crackling/clicks caused by variable Capacitor bridge delivery times.
+ * Smoothly plays 48kHz stereo PCM16 streamed directly from 127.0.0.1.
  */
 const RING_BUFFER_WORKLET_CODE = `
 class DissiewPcmRingProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    // 0.6s ring buffer at 48kHz (stereo)
-    this.capacity = 28800;
+    this.capacity = 28800; // 0.6s @ 48kHz
     this.leftBuf = new Float32Array(this.capacity);
     this.rightBuf = new Float32Array(this.capacity);
     this.readIdx = 0;
     this.writeIdx = 0;
     this.available = 0;
     this.primed = false;
-    this.primeThreshold = 3840; // ~80ms pre-buffer absorbs bridge jitter
-    this.maxLatency = 13440;    // ~280ms max buffer before trimming oldest
+    this.primeThreshold = 2880; // ~60ms pre-buffer
+    this.maxLatency = 11520;    // ~240ms max buffer
     this.lastL = 0;
     this.lastR = 0;
 
@@ -100,7 +86,6 @@ class DissiewPcmRingProcessor extends AudioWorkletProcessor {
     const frames = outL.length;
 
     if (!this.primed || this.available < frames) {
-      // Smoothly decay last sample to zero to avoid audible clicks/pops on underrun
       let l = this.lastL;
       let r = this.lastR;
       for (let i = 0; i < frames; i++) {
@@ -133,45 +118,25 @@ class DissiewPcmRingProcessor extends AudioWorkletProcessor {
 registerProcessor('dissiew-pcm-ring', DissiewPcmRingProcessor);
 `
 
-function decodePcm16Base64ToStereoFloat(
-  base64: string,
-  channels: number,
-): { left: Float32Array<ArrayBuffer>; right: Float32Array<ArrayBuffer> } | null {
-  const binary = atob(base64)
-  const byteLen = binary.length
-  const totalSamples = byteLen >> 1
-  if (totalSamples <= 0) return null
-
-  const ch = channels >= 2 ? 2 : 1
-  const frameCount = Math.floor(totalSamples / ch)
-  if (frameCount <= 0) return null
-
-  const left = new Float32Array(frameCount)
-  const right = new Float32Array(frameCount)
-
-  if (ch === 2) {
-    for (let i = 0; i < frameCount; i++) {
-      const idx = i * 4
-      let sL = (binary.charCodeAt(idx + 1) << 8) | binary.charCodeAt(idx)
-      if (sL >= 0x8000) sL -= 0x10000
-      let sR = (binary.charCodeAt(idx + 3) << 8) | binary.charCodeAt(idx + 2)
-      if (sR >= 0x8000) sR -= 0x10000
-      left[i] = sL / 32768
-      right[i] = sR / 32768
-    }
-  } else {
-    for (let i = 0; i < frameCount; i++) {
-      const idx = i * 2
-      let s = (binary.charCodeAt(idx + 1) << 8) | binary.charCodeAt(idx)
-      if (s >= 0x8000) s -= 0x10000
-      const v = s / 32768
-      left[i] = v
-      right[i] = v
+/**
+ * Web Worker timer so canvas drawing keeps running at full 30-60 FPS
+ * even when the user switches to another Android app (like a game or YouTube).
+ */
+const TICKER_WORKER_CODE = `
+let timerId = null;
+self.onmessage = (e) => {
+  if (e.data && e.data.type === 'start') {
+    if (timerId !== null) clearInterval(timerId);
+    const interval = Math.max(16, Math.round(1000 / (e.data.fps || 30)));
+    timerId = setInterval(() => self.postMessage(0), interval);
+  } else if (e.data && e.data.type === 'stop') {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
     }
   }
-
-  return { left, right }
-}
+};
+`
 
 export interface NativeScreenSession {
   stream: MediaStream
@@ -185,22 +150,59 @@ export async function startNativeScreenShareSession(
 ): Promise<NativeScreenSession> {
   const params = qualityToNativeParams(quality)
 
-  const canvas = document.createElement('canvas')
-  canvas.width = 720
-  canvas.height = 1280
-  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true })
-  if (ctx) {
-    ctx.fillStyle = '#090A0D'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-  }
-
-  // Build 48kHz stereo jitter-buffered Web Audio pipeline -> WebRTC audio track
+  let stopped = false
   let audioCtx: AudioContext | null = null
   let audioDest: MediaStreamAudioDestinationNode | null = null
   let workletNode: AudioWorkletNode | null = null
   let workletBlobUrl: string | null = null
+  let tickerWorker: Worker | null = null
+  let tickerBlobUrl: string | null = null
+  let fallbackTimerId: ReturnType<typeof setInterval> | null = null
+  let audioAbort: AbortController | null = null
+  let mjpegImg: HTMLImageElement | null = null
   let fallbackNextPlayTime = 0
 
+  const cleanupAll = async () => {
+    if (audioAbort) {
+      audioAbort.abort()
+      audioAbort = null
+    }
+    if (tickerWorker) {
+      tickerWorker.postMessage({ type: 'stop' })
+      tickerWorker.terminate()
+      tickerWorker = null
+    }
+    if (tickerBlobUrl) {
+      URL.revokeObjectURL(tickerBlobUrl)
+      tickerBlobUrl = null
+    }
+    if (fallbackTimerId !== null) {
+      clearInterval(fallbackTimerId)
+      fallbackTimerId = null
+    }
+    if (mjpegImg) {
+      mjpegImg.src = ''
+      mjpegImg = null
+    }
+    if (workletNode) {
+      try {
+        workletNode.disconnect()
+      } catch {
+        // ignore
+      }
+      workletNode = null
+    }
+    if (workletBlobUrl) {
+      URL.revokeObjectURL(workletBlobUrl)
+      workletBlobUrl = null
+    }
+    if (audioCtx) {
+      await audioCtx.close().catch(() => undefined)
+      audioCtx = null
+    }
+  }
+
+  // Prepare 48kHz stereo AudioWorklet pipeline
   try {
     const Ctor =
       window.AudioContext ||
@@ -233,123 +235,142 @@ export async function startNativeScreenShareSession(
     audioDest = null
   }
 
-  let rendering = false
-  let stopped = false
-
-  const frameListener = await NativeScreenShare.addListener('frame', (ev) => {
-    if (stopped || rendering || !ev.data || !ctx) return
-    rendering = true
-
-    const drawFrame = async () => {
-      try {
-        const binary = atob(ev.data)
-        const len = binary.length
-        const bytes = new Uint8Array(len)
-        for (let i = 0; i < len; i++) {
-          bytes[i] = binary.charCodeAt(i)
-        }
-        const blob = new Blob([bytes], { type: 'image/jpeg' })
-        const bitmap = await createImageBitmap(blob)
-        if (!stopped) {
-          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-            canvas.width = bitmap.width
-            canvas.height = bitmap.height
-          }
-          ctx.drawImage(bitmap, 0, 0)
-        }
-        bitmap.close()
-      } catch {
-        // drop corrupted frame gracefully
-      } finally {
-        rendering = false
-      }
-    }
-
-    void drawFrame()
-  })
-
-  const audioListener = await NativeScreenShare.addListener('audio', (ev) => {
-    if (stopped || !ev.data || !audioCtx || !audioDest) return
-    try {
-      if (audioCtx.state === 'suspended') {
-        void audioCtx.resume().catch(() => undefined)
-      }
-
-      const channels = ev.channels && ev.channels >= 2 ? 2 : 1
-      const decoded = decodePcm16Base64ToStereoFloat(ev.data, channels)
-      if (!decoded) return
-
-      if (workletNode) {
-        workletNode.port.postMessage(
-          { left: decoded.left, right: decoded.right },
-          [decoded.left.buffer, decoded.right.buffer],
-        )
-        return
-      }
-
-      // Fallback if AudioWorklet is unavailable
-      const sampleRate = ev.sampleRate > 0 ? ev.sampleRate : 48000
-      const audioBuffer = audioCtx.createBuffer(2, decoded.left.length, sampleRate)
-      audioBuffer.copyToChannel(decoded.left, 0)
-      audioBuffer.copyToChannel(decoded.right, 1)
-
-      const source = audioCtx.createBufferSource()
-      source.buffer = audioBuffer
-      source.connect(audioDest)
-
-      const now = audioCtx.currentTime
-      if (fallbackNextPlayTime < now || fallbackNextPlayTime - now > 0.3) {
-        fallbackNextPlayTime = now + 0.08
-      }
-      source.start(fallbackNextPlayTime)
-      fallbackNextPlayTime += audioBuffer.duration
-    } catch {
-      // skip malformed audio chunk
-    }
-  })
-
-  const cleanupAudio = async () => {
-    if (workletNode) {
-      try {
-        workletNode.disconnect()
-      } catch {
-        // ignore
-      }
-      workletNode = null
-    }
-    if (workletBlobUrl) {
-      URL.revokeObjectURL(workletBlobUrl)
-      workletBlobUrl = null
-    }
-    if (audioCtx) {
-      await audioCtx.close().catch(() => undefined)
-      audioCtx = null
-    }
-  }
-
   const stoppedListener = await NativeScreenShare.addListener('stopped', () => {
     if (!stopped) {
       stopped = true
-      void frameListener.remove().catch(() => undefined)
-      void audioListener.remove().catch(() => undefined)
       void stoppedListener.remove().catch(() => undefined)
-      void cleanupAudio()
+      void cleanupAll()
       onStoppedBySystem?.()
     }
   })
 
+  let startRes: NativeStartResult
   try {
-    const res = await NativeScreenShare.start(params)
-    if (!res?.started) {
+    startRes = await NativeScreenShare.start(params)
+    if (!startRes?.started || !startRes.port) {
       throw new Error('ยกเลิกการแชร์หน้าจอ')
     }
   } catch (err) {
     stopped = true
-    await frameListener.remove().catch(() => undefined)
-    await audioListener.remove().catch(() => undefined)
     await stoppedListener.remove().catch(() => undefined)
-    await cleanupAudio()
+    await cleanupAll()
     throw err
+  }
+
+  const port = startRes.port
+  const initialW = startRes.width && startRes.width > 0 ? startRes.width : 640
+  const initialH = startRes.height && startRes.height > 0 ? startRes.height : 1280
+
+  const canvas = document.createElement('canvas')
+  canvas.width = initialW
+  canvas.height = initialH
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true })
+  if (ctx) {
+    ctx.fillStyle = '#090A0D'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+
+  // 1. Direct binary MJPEG stream decoded natively by Chromium C++ off the JS thread
+  mjpegImg = new Image()
+  mjpegImg.crossOrigin = 'anonymous'
+  mjpegImg.src = `http://127.0.0.1:${port}/video.mjpeg?t=${Date.now()}`
+
+  const drawCurrentFrame = () => {
+    if (stopped || !ctx || !mjpegImg) return
+    if (mjpegImg.naturalWidth > 0 && mjpegImg.naturalHeight > 0) {
+      if (canvas.width !== mjpegImg.naturalWidth || canvas.height !== mjpegImg.naturalHeight) {
+        canvas.width = mjpegImg.naturalWidth
+        canvas.height = mjpegImg.naturalHeight
+      }
+      try {
+        ctx.drawImage(mjpegImg, 0, 0)
+      } catch {
+        // ignore transient decode frame
+      }
+    }
+  }
+
+  // Drive canvas at target FPS using an unthrottled Worker timer
+  try {
+    const tickerBlob = new Blob([TICKER_WORKER_CODE], { type: 'application/javascript' })
+    tickerBlobUrl = URL.createObjectURL(tickerBlob)
+    tickerWorker = new Worker(tickerBlobUrl)
+    tickerWorker.onmessage = drawCurrentFrame
+    tickerWorker.postMessage({ type: 'start', fps: params.fps })
+  } catch {
+    fallbackTimerId = setInterval(drawCurrentFrame, Math.max(16, Math.round(1000 / params.fps)))
+  }
+
+  // 2. Direct binary 48kHz stereo PCM16 stream over localhost HTTP (zero Base64!)
+  if (audioCtx && audioDest) {
+    audioAbort = new AbortController()
+    const startAudioPump = async () => {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/audio.pcm?t=${Date.now()}`, {
+          signal: audioAbort?.signal,
+          cache: 'no-store',
+        })
+        const reader = res.body?.getReader()
+        if (!reader) return
+
+        // Keep up to 3 leftover bytes so we always align to 4-byte stereo PCM16 frames
+        let carry = new Uint8Array(0)
+
+        while (!stopped) {
+          const { done, value } = await reader.read()
+          if (done || !value || stopped) break
+
+          let combined: Uint8Array
+          if (carry.length > 0) {
+            combined = new Uint8Array(carry.length + value.length)
+            combined.set(carry, 0)
+            combined.set(value, carry.length)
+          } else {
+            combined = value
+          }
+
+          const usableBytes = combined.length & ~3 // multiple of 4 (2ch * 2bytes)
+          const remainder = combined.length - usableBytes
+          carry = remainder > 0 ? combined.slice(usableBytes) : new Uint8Array(0)
+          if (usableBytes === 0) continue
+
+          const frameCount = usableBytes >> 2
+          const left = new Float32Array(frameCount)
+          const right = new Float32Array(frameCount)
+          const view = new DataView(combined.buffer, combined.byteOffset, usableBytes)
+
+          for (let i = 0; i < frameCount; i++) {
+            const offset = i * 4
+            left[i] = view.getInt16(offset, true) / 32768
+            right[i] = view.getInt16(offset + 2, true) / 32768
+          }
+
+          if (audioCtx?.state === 'suspended') {
+            void audioCtx.resume().catch(() => undefined)
+          }
+
+          if (workletNode) {
+            workletNode.port.postMessage({ left, right }, [left.buffer, right.buffer])
+          } else if (audioCtx && audioDest) {
+            const buf = audioCtx.createBuffer(2, frameCount, 48000)
+            buf.copyToChannel(left, 0)
+            buf.copyToChannel(right, 1)
+            const src = audioCtx.createBufferSource()
+            src.buffer = buf
+            src.connect(audioDest)
+            const now = audioCtx.currentTime
+            if (fallbackNextPlayTime < now || fallbackNextPlayTime - now > 0.25) {
+              fallbackNextPlayTime = now + 0.06
+            }
+            src.start(fallbackNextPlayTime)
+            fallbackNextPlayTime += buf.duration
+          }
+        }
+      } catch {
+        // Stream aborted cleanly on stop
+      }
+    }
+    void startAudioPump()
   }
 
   const stream = canvas.captureStream(params.fps)
@@ -359,7 +380,7 @@ export async function startNativeScreenShareSession(
       try {
         systemAudioTrack.contentHint = 'music'
       } catch {
-        // ignore unsupported contentHint
+        // ignore
       }
     }
     stream.addTrack(systemAudioTrack)
@@ -368,19 +389,21 @@ export async function startNativeScreenShareSession(
   const stop = async () => {
     if (stopped) return
     stopped = true
-    await frameListener.remove().catch(() => undefined)
-    await audioListener.remove().catch(() => undefined)
     await stoppedListener.remove().catch(() => undefined)
     for (const track of stream.getTracks()) {
       track.stop()
     }
-    await cleanupAudio()
+    await cleanupAll()
     await NativeScreenShare.stop().catch(() => undefined)
   }
 
   const updateQuality = async (nextQuality: StreamQuality) => {
     if (stopped) return
-    await NativeScreenShare.setQuality(qualityToNativeParams(nextQuality)).catch(() => undefined)
+    const nextParams = qualityToNativeParams(nextQuality)
+    if (tickerWorker) {
+      tickerWorker.postMessage({ type: 'start', fps: nextParams.fps })
+    }
+    await NativeScreenShare.setQuality(nextParams).catch(() => undefined)
   }
 
   return { stream, stop, updateQuality }
